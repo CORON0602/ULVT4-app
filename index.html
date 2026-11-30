@@ -2235,6 +2235,10 @@ body.ulvt-pseudo-active:has(
 
 <h3>撮影したモデル動画</h3>
 
+<button id="exportUnsavedRecording" type="button" hidden>
+  保存できなかった動画を書き出す
+</button>
+
 <div class="camera">
   <video
     id="recordedVideo"
@@ -2712,16 +2716,42 @@ body.ulvt-pseudo-active:has(
   const recordingStatus =
     document.getElementById("recordingStatus");
 
+  const exportUnsavedRecordingButton =
+    document.getElementById("exportUnsavedRecording");
+
   let mediaRecorder = null;
-  let recordedChunks = [];
+  let recordingSaving = false;
   let recordedUrl = null;
+  let unsavedRecording = null;
 
   stopRecButton.disabled = true;
+
+  function showRecordingSaving() {
+    recordingSaving = true;
+    startRecButton.disabled = true;
+    stopRecButton.disabled = true;
+    recordingStatus.textContent = "動画保存中";
+    updateULVTCaptureButtons();
+  }
+
+  exportUnsavedRecordingButton.addEventListener("click", () => {
+    if (unsavedRecording) {
+      exportSavedModelVideo({
+        blob: unsavedRecording,
+        name: "未保存の録画"
+      });
+    }
+  });
 
   // 撮影開始
   function startRecording() {
 
-    if (!cameraStream) {
+    // inactive になっても、最後のデータ受け取りと保存が終わるまで占有する
+    if (mediaRecorder) {
+      return;
+    }
+
+    if (!cameraStream?.active) {
       recordingStatus.textContent =
         "先にカメラを開始してください。";
       return;
@@ -2733,12 +2763,8 @@ body.ulvt-pseudo-active:has(
       return;
     }
 
-    if (mediaRecorder &&
-        mediaRecorder.state !== "inactive") {
-      return;
-    }
-
-    recordedChunks = [];
+    const recordedChunks = [];
+    let recordingFailed = false;
 
     // ブラウザが対応する動画形式を選択
     const formats = [
@@ -2752,76 +2778,84 @@ body.ulvt-pseudo-active:has(
     );
 
     try {
-      mediaRecorder = mimeType
+      const recorder = mimeType
         ? new MediaRecorder(cameraStream, {
             mimeType: mimeType
           })
         : new MediaRecorder(cameraStream);
 
-      mediaRecorder.ondataavailable = event => {
+      recorder.ondataavailable = event => {
         if (event.data.size > 0) {
           recordedChunks.push(event.data);
         }
       };
 
-      mediaRecorder.onstop = async () => {
+      recorder.onstop = async () => {
+        showRecordingSaving();
+        let blob = null;
 
-        if (recordedChunks.length === 0) {
-          recordingStatus.textContent =
-            "動画データを取得できませんでした。";
-          return;
+        try {
+          if (recordedChunks.length === 0) {
+            recordingStatus.textContent = recordingFailed
+              ? "撮影中にエラーが発生し、動画データを取得できませんでした。"
+              : "動画データを取得できませんでした。";
+            return;
+          }
+
+          blob = new Blob(recordedChunks, {
+            type: recorder.mimeType || recordedChunks[0].type
+          });
+
+          const nextUrl = URL.createObjectURL(blob);
+          recordedVideo.pause();
+          recordedVideo.removeAttribute("src");
+          recordedVideo.load();
+
+          if (recordedUrl) {
+            URL.revokeObjectURL(recordedUrl);
+          }
+
+          recordedUrl = nextUrl;
+          recordedVideo.src = recordedUrl;
+          recordedVideo.load();
+
+          const savedId = await saveModelVideo(blob);
+          recordingStatus.textContent = recordingFailed
+            ? "撮影中にエラーが発生しました。取得できた動画を保存しました（ID: " + savedId + "）。"
+            : "録画完了・モデル動画を保存しました（ID: " + savedId + "）";
+        } catch (error) {
+          console.error("モデル動画の保存エラー:", error);
+          if (blob) {
+            unsavedRecording = blob;
+            exportUnsavedRecordingButton.hidden = false;
+          }
+          recordingStatus.textContent = blob
+            ? "動画の保存に失敗しました。「保存できなかった動画を書き出す」から保存できます。"
+            : "動画データの作成に失敗しました。";
+        } finally {
+          mediaRecorder = null;
+          recordingSaving = false;
+          startRecButton.disabled = false;
+          updateULVTCaptureButtons();
+          ulvt29UpdateDisplay();
         }
-
-        const blob = new Blob(recordedChunks, {
-          type: mediaRecorder.mimeType ||
-                recordedChunks[0].type
-        });
-
-        // 前の動画データを解放
-        recordedVideo.pause();
-        recordedVideo.removeAttribute("src");
-        recordedVideo.load();
-
-        if (recordedUrl) {
-          URL.revokeObjectURL(recordedUrl);
-        }
-
-        recordedUrl = URL.createObjectURL(blob);
-
-        recordedVideo.src = recordedUrl;
-        recordedVideo.load();
-
-        
-try {
-  const savedId = await saveModelVideo(blob);
-
-  recordingStatus.textContent =
-    "録画完了・モデル動画を保存しました（ID: " +
-    savedId + "）";
-
-} catch (error) {
-  console.error("モデル動画の保存エラー:", error);
-
-  recordingStatus.textContent =
-    "録画は完了しましたが、動画の保存に失敗しました。";
-}
-
       };
 
-      mediaRecorder.onerror = () => {
-        recordingStatus.textContent =
-          "撮影中にエラーが発生しました。";
-        stopRecButton.disabled = true;
-        startRecButton.disabled = false;
+      recorder.onerror = () => {
+        recordingFailed = true;
+        // エラー後にも最後のデータと stop イベントが届く
+        showRecordingSaving();
       };
 
-      mediaRecorder.start();
+      recorder.start();
+      mediaRecorder = recorder;
 
       startRecButton.disabled = true;
       stopRecButton.disabled = false;
 
       recordingStatus.textContent =
         "撮影中です...";
+      ulvt29UpdateDisplay();
 
     } catch (error) {
       console.error(error);
@@ -2839,11 +2873,10 @@ try {
 
     if (mediaRecorder &&
         mediaRecorder.state === "recording") {
+      showRecordingSaving();
       mediaRecorder.stop();
+      ulvt29UpdateDisplay();
     }
-
-    stopRecButton.disabled = true;
-    startRecButton.disabled = false;
   }
 
   // ボタンと機能を接続
@@ -5587,9 +5620,7 @@ document.getElementById(
 
     // 撮影ボタンの文字と色
     ulvtRecordingToggle.textContent =
-      recordingActive
-        ? "撮影停止"
-        : "撮影開始";
+      recordingSaving ? "動画保存中" : (recordingActive ? "撮影停止" : "撮影開始");
 
     ulvtRecordingToggle.classList.toggle(
       "ulvt-toggle-stop",
@@ -5602,12 +5633,12 @@ document.getElementById(
     );
 
     ulvtRecordingToggle.disabled =
-      recordingActive
+      recordingSaving || (recordingActive
         ? ulvtOldRecordingStop.disabled
         : (
             !cameraActive ||
             ulvtOldRecordingStart.disabled
-          );
+          ));
   }
 
 
@@ -5745,7 +5776,9 @@ document.getElementById(
     }
 
     // 撮影終了を検出
-    if (!isRecording && ulvt29WasRecording) {
+    if (recordingSaving) {
+      ulvt29Indicator.textContent = "● 動画保存中";
+    } else if (!isRecording && (ulvt29WasRecording || ulvt29StartTime !== null)) {
       ulvt29Indicator.textContent = "● 撮影終了";
     } else if (isRecording) {
       ulvt29Indicator.textContent = "● 撮影中";

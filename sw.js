@@ -1,4 +1,6 @@
-const CACHE_NAME = "ulvt-cache-v21";
+// 同じ配信元にある別アプリのキャッシュと区別する
+const CACHE_PREFIX = "ulvt-cache:" + self.registration.scope + ":";
+const CACHE_NAME = CACHE_PREFIX + "v22";
 
 const FILES_TO_CACHE = [
   "./",
@@ -10,11 +12,12 @@ const FILES_TO_CACHE = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(FILES_TO_CACHE);
-    })
+      const requests = FILES_TO_CACHE.map((path) =>
+        new Request(new URL(path, self.registration.scope), { cache: "reload" })
+      );
+      return cache.addAll(requests);
+    }).then(() => self.skipWaiting())
   );
-
-  self.skipWaiting();
 });
 
 // 新しいバージョンに更新
@@ -23,13 +26,15 @@ self.addEventListener("activate", (event) => {
     caches.keys().then((names) => {
       return Promise.all(
         names
-          .filter((name) => name !== CACHE_NAME)
+          .filter((name) =>
+            name !== CACHE_NAME &&
+            name.startsWith(CACHE_PREFIX) &&
+            /^v\d+$/.test(name.slice(CACHE_PREFIX.length))
+          )
           .map((name) => caches.delete(name))
       );
-    })
+    }).then(() => self.clients.claim())
   );
-
-  self.clients.claim();
 });
 
 // 通信できない場合は保存済みファイルを使用
@@ -39,14 +44,15 @@ self.addEventListener("fetch", (event) => {
   if (event.request.mode === "navigate") {
     event.respondWith(
       fetch(event.request).catch(() => {
-        return caches.match("./index.html");
+        const indexUrl = new URL("./index.html", self.registration.scope).href;
+        return caches.match(indexUrl, { cacheName: CACHE_NAME });
       })
     );
     return;
   }
 
   event.respondWith(
-    caches.match(event.request).then((cached) => {
+    caches.match(event.request, { cacheName: CACHE_NAME }).then((cached) => {
       return cached || fetch(event.request);
     })
   );
