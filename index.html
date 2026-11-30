@@ -2366,6 +2366,35 @@ body.ulvt-pseudo-active:has(
 
 </div>
 
+<section id="ulvtBackup" class="model-storage-section" hidden>
+  <h3>データバックアップ</h3>
+  <p>保存済みのモデル動画と訓練履歴をZIPにまとめます。元データは合計64 MiBまでです。</p>
+  <button type="button" id="ulvtBackupStart">バックアップZIPを作成</button>
+  <button type="button" id="ulvtBackupCancel" hidden>作成を中止</button>
+  <a id="ulvtBackupDownload" hidden>ZIPを保存</a>
+  <p id="ulvtBackupStatus" role="status">動画・履歴の件数と容量は、作成時に表示します。</p>
+  <p>ZIPは暗号化されていません。所属先が認めた保存先に保管してください。</p>
+  <h4>バックアップZIPの検査</h4>
+  <p>ファイルの整合性を検査し、内容を表示します。作成元の証明は行いません。</p>
+  <label for="ulvtBackupInspectFile">バックアップZIPを選択</label>
+  <input id="ulvtBackupInspectFile" type="file" accept=".zip,application/zip">
+  <button type="button" id="ulvtBackupInspectStart" disabled>内容を検査</button>
+  <p id="ulvtBackupInspectStatus" role="status"></p>
+  <div id="ulvtBackupPreview" hidden></div>
+  <div id="ulvtRestorePlan" hidden>
+    <h4>復元予定</h4>
+    <div id="ulvtRestoreSummary"></div>
+    <label>
+      <input id="ulvtRestoreConfirm" type="checkbox">
+      復元予定を確認しました。追加予定のデータをこの端末に保存します。
+    </label>
+    <button type="button" id="ulvtRestoreStart" disabled>復元実行</button>
+  </div>
+  <button type="button" id="ulvtRestoreCancel" hidden>書き込み前に中止</button>
+  <p id="ulvtRestoreStatus" role="status"></p>
+  <div id="ulvtRestoreResult"></div>
+</section>
+
 <div id="savedModelList">
     保存動画を確認しています...
   </div>
@@ -2720,6 +2749,7 @@ body.ulvt-pseudo-active:has(
 
   let mediaRecorder = null;
   let recordingSaving = false;
+  let restoreInProgress = false;
   let recordedUrl = null;
   let unsavedRecording = null;
 
@@ -2744,6 +2774,7 @@ body.ulvt-pseudo-active:has(
 
   // 撮影開始
   function startRecording() {
+    if (restoreInProgress) return;
 
     // inactive になっても、最後のデータ受け取りと保存が終わるまで占有する
     if (mediaRecorder) {
@@ -3248,8 +3279,15 @@ updateModelTransform();
 
   let exerciseCount = 0;
   let lastSaved = false;
+  let trainingSavePending = false;
 
   const STORAGE_KEY = "ulvt-training-history-v1";
+  // 履歴・モデル動画・復元が同じ公開元内で使う書き込みロック
+  const HISTORY_WRITE_LOCK = "ULVT:" + STORAGE_KEY + ":write";
+
+  function hasDataWriteLock() {
+    return typeof navigator.locks?.request === "function";
+  }
 
   // 時間を「分:秒」に変換
   function formatTime(milliseconds) {
@@ -3295,21 +3333,21 @@ updateModelTransform();
 
   // ボタンの状態を更新
   function updateTrainingButtons() {
-    startTrainingButton.disabled = trainingRunning;
+    startTrainingButton.disabled = trainingRunning || trainingSavePending || restoreInProgress;
     stopTrainingButton.disabled = !trainingRunning;
 
     addCountButton.disabled = !trainingRunning;
     subtractCountButton.disabled = !trainingRunning;
 
     saveTrainingButton.disabled =
-      trainingRunning ||
+      trainingRunning || trainingSavePending || restoreInProgress ||
       trainingStartedAt === null ||
       lastSaved;
   }
 
   // 練習開始
   function startTraining() {
-    if (trainingRunning) return;
+    if (trainingRunning || trainingSavePending || restoreInProgress) return;
 
     clearInterval(timerInterval);
 
@@ -3422,8 +3460,8 @@ updateModelTransform();
   }
 
   // 練習結果を保存
-  function saveTraining() {
-    if (trainingRunning ||
+  async function saveTraining() {
+    if (trainingRunning || trainingSavePending || restoreInProgress ||
         trainingStartedAt === null ||
         lastSaved) {
       return;
@@ -3437,17 +3475,22 @@ updateModelTransform();
       count: exerciseCount
     };
 
-    const history = getHistory();
-    history.push(record);
-
+    trainingSavePending = true;
+    updateTrainingButtons();
+    updatePatientDisplay();
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(history)
-      );
+      const appendHistory = () => {
+        const history = getHistory();
+        history.push(record);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+      };
+      if (hasDataWriteLock()) {
+        await navigator.locks.request(HISTORY_WRITE_LOCK, appendHistory);
+      } else {
+        appendHistory();
+      }
 
       lastSaved = true;
-      updateTrainingButtons();
       showHistory();
 
       trainingStatus.textContent =
@@ -3458,6 +3501,10 @@ updateModelTransform();
 
       trainingStatus.textContent =
         "保存に失敗しました。保存領域を確認してください。";
+    } finally {
+      trainingSavePending = false;
+      updateTrainingButtons();
+      updatePatientDisplay();
     }
   }
 
@@ -3628,7 +3675,7 @@ updateModelTransform();
     patientExerciseName.textContent =
       trainingRunning ? trainingExercise : exerciseSelect.value;
 
-    patientStart.disabled = trainingRunning;
+    patientStart.disabled = trainingRunning || trainingSavePending || restoreInProgress;
     patientAddCount.disabled = !trainingRunning;
     patientEnd.disabled = !trainingRunning;
     
@@ -3683,6 +3730,7 @@ therapistModeButton.classList.remove("active-mode");
 
   // 患者さん用ボタンを既存の機能と接続
   patientStart.addEventListener("click", () => {
+    if (trainingRunning || trainingSavePending || restoreInProgress) return;
     startTraining();
     lastCountTap = 0;
     updatePatientDisplay();
@@ -3720,7 +3768,7 @@ patientAddCount.addEventListener("click", () => {
 });
 
   
-patientEnd.addEventListener("click", () => {
+patientEnd.addEventListener("click", async () => {
 
   // 練習していない場合は処理しない
   if (!trainingRunning) {
@@ -3731,7 +3779,7 @@ patientEnd.addEventListener("click", () => {
   stopTraining();
 
   // 練習結果を保存
-  saveTraining();
+  await saveTraining();
 
   // 患者さん用画面を更新
   updatePatientDisplay();
@@ -4087,11 +4135,17 @@ cancelUnlock.addEventListener(
   const MODEL_DB_NAME = "ULVTModelVideos";
   const MODEL_STORE_NAME = "videos";
 
-  function openModelDB() {
+  function openModelDB(createIfMissing = true) {
     return new Promise((resolve, reject) => {
       const request = indexedDB.open(MODEL_DB_NAME, 1);
+      let creationAborted = false;
 
       request.onupgradeneeded = () => {
+        if (!createIfMissing) {
+          creationAborted = true;
+          request.transaction.abort();
+          return;
+        }
         const db = request.result;
 
         if (!db.objectStoreNames.contains(MODEL_STORE_NAME)) {
@@ -4103,11 +4157,24 @@ cancelUnlock.addEventListener(
       };
 
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+      request.onerror = () => creationAborted && request.error?.name === "AbortError"
+        ? resolve(null)
+        : reject(request.error);
     });
   }
 
-  async function saveModelVideo(blob) {
+  function lockVideoWrite(write) {
+    return (...args) => {
+      const run = () => write(...args);
+      // 同じ画面の復元中は、既存の各操作のガードを直ちに実行する
+      return hasDataWriteLock() && !restoreInProgress
+        ? navigator.locks.request(HISTORY_WRITE_LOCK, run)
+        : run();
+    };
+  }
+
+  const saveModelVideo = lockVideoWrite(async (blob) => {
+    if (restoreInProgress) throw new Error("復元中は録画を保存できません。");
     const db = await openModelDB();
 
     try {
@@ -4141,11 +4208,12 @@ cancelUnlock.addEventListener(
     } finally {
       db.close();
     }
-  }
+  });
 
   // 保存済みモデル動画を取得する
-  async function getSavedModelVideos() {
-    const db = await openModelDB();
+  async function getSavedModelVideos(createIfMissing = true) {
+    const db = await openModelDB(createIfMissing);
+    if (!db) return [];
 
     try {
       return await new Promise((resolve, reject) => {
@@ -4184,7 +4252,11 @@ const MODEL_CATEGORIES = [
 ];
 
 // 第22回：モデル動画のカテゴリを変更する
-async function updateModelVideoCategory(id, category) {
+const updateModelVideoCategory = lockVideoWrite(async (id, category) => {
+  if (restoreInProgress) {
+    await displaySavedModelVideos();
+    return;
+  }
 
   if (!MODEL_CATEGORIES.includes(category)) {
     alert("選択したカテゴリが正しくありません。");
@@ -4260,9 +4332,10 @@ async function updateModelVideoCategory(id, category) {
 
     db.close();
   }
-}
+});
   // 第19回：モデル動画のお気に入り登録
-  async function toggleModelFavorite(id) {
+  const toggleModelFavorite = lockVideoWrite(async (id) => {
+    if (restoreInProgress) return;
 
     const db = await openModelDB();
 
@@ -4321,9 +4394,10 @@ async function updateModelVideoCategory(id, category) {
     } finally {
       db.close();
     }
-  }
+  });
   // 第18回：動画ファイルをIndexedDBに保存
-  async function importModelVideo(file) {
+  const importModelVideo = lockVideoWrite(async (file) => {
+    if (restoreInProgress) throw new Error("復元中は動画をインポートできません。");
 
     if (!file || file.size === 0) {
       throw new Error("有効な動画ファイルではありません。");
@@ -4387,7 +4461,7 @@ async function updateModelVideoCategory(id, category) {
     } finally {
       db.close();
     }
-  }
+  });
   // 第18回：モデル動画をファイルに出力
   function exportSavedModelVideo(video) {
 
@@ -4721,7 +4795,8 @@ async function updateModelVideoCategory(id, category) {
     });
   }
   // 第14回：モデル動画の名前を変更する
-  async function renameSavedModelVideo(id, currentName) {
+  const renameSavedModelVideo = lockVideoWrite(async (id, currentName) => {
+    if (restoreInProgress) return;
 
     const newName = prompt(
       "モデル動画の名前を入力してください。",
@@ -4808,9 +4883,10 @@ async function updateModelVideoCategory(id, category) {
         db.close();
       }
     }
-  }
+  });
   // 保存したモデル動画を削除する
-  async function deleteSavedModelVideo(id) {
+  const deleteSavedModelVideo = lockVideoWrite(async (id) => {
+    if (restoreInProgress) return;
 
     const confirmed = confirm(
       "モデル動画 ID：" + id +
@@ -4867,7 +4943,7 @@ async function updateModelVideoCategory(id, category) {
 
       alert("動画を削除できませんでした。");
     }
-  }
+  });
 
   // 保存動画を一覧表示する
   async function displaySavedModelVideos() {
@@ -5634,7 +5710,7 @@ document.getElementById(
     );
 
     ulvtRecordingToggle.disabled =
-      recordingSaving || (recordingActive
+      restoreInProgress || recordingSaving || (recordingActive
         ? ulvtOldRecordingStop.disabled
         : (
             !cameraActive ||
@@ -5998,6 +6074,956 @@ ulvt32SetDefaultCorrection();
   ulvt32UpdatePreview();
   ulvt32UpdateCameraSelect();
 
+</script>
+<script>
+(() => {
+  const maxPayloadBytes = 64 * 1024 * 1024;
+  const maxHistoryChars = 2 * 1024 * 1024;
+  const maxVideos = 2000;
+  const panel = document.getElementById("ulvtBackup");
+  const start = document.getElementById("ulvtBackupStart");
+  const cancel = document.getElementById("ulvtBackupCancel");
+  const download = document.getElementById("ulvtBackupDownload");
+  const status = document.getElementById("ulvtBackupStatus");
+  const encoder = new TextEncoder();
+  let busy = false;
+  let cancelled = false;
+  let downloadUrl = null;
+
+  const syncMode = () => { panel.hidden = therapistScreen.hidden; };
+  new MutationObserver(syncMode).observe(therapistScreen, {
+    attributes: true,
+    attributeFilter: ["hidden"]
+  });
+  syncMode();
+
+  function checkCancelled() {
+    if (cancelled) throw new Error("中止しました。");
+  }
+
+  function readTrainingBackup() {
+    // 破損時に空配列を返す既存の履歴表示用関数とは別に、生の値を検査する
+    const raw = localStorage.getItem(STORAGE_KEY) ?? "[]";
+    if (raw.length > maxHistoryChars) {
+      throw new Error("訓練履歴が今回の書き出し上限を超えています。");
+    }
+    let records;
+    try {
+      records = JSON.parse(raw);
+    } catch {
+      throw new Error("保存済みの訓練履歴をJSONとして読み取れません。");
+    }
+    if (!Array.isArray(records)) {
+      throw new Error("保存済みの訓練履歴が配列形式ではありません。");
+    }
+    return {
+      count: records.length,
+      blob: new Blob([raw], { type: "application/json" })
+    };
+  }
+
+  function readBackupVideos(historyBytes) {
+    return new Promise((resolve, reject) => {
+      // DBがまだない場合は作成トランザクションを取り消す
+      const request = indexedDB.open(MODEL_DB_NAME);
+      let absent = false;
+      request.onupgradeneeded = () => {
+        absent = true;
+        request.transaction.abort();
+      };
+      request.onerror = () => absent && request.error?.name === "AbortError"
+        ? resolve([])
+        : reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        try {
+          checkCancelled();
+          const transaction = db.transaction(MODEL_STORE_NAME, "readonly");
+          const cursorRequest = transaction.objectStore(MODEL_STORE_NAME).openCursor();
+          const records = [];
+          let bytes = historyBytes;
+          let error;
+          transaction.oncomplete = () => { db.close(); resolve(records); };
+          transaction.onabort = () => { db.close(); reject(error || transaction.error); };
+          cursorRequest.onsuccess = () => {
+            const cursor = cursorRequest.result;
+            if (!cursor) return;
+            try {
+              checkCancelled();
+              const record = cursor.value;
+              if (!Number.isSafeInteger(record.id) || record.id < 1 ||
+                  !(record.blob instanceof Blob)) {
+                throw new Error("保存動画のIDまたは動画データを読み取れません。");
+              }
+              bytes += record.blob.size;
+              if (bytes > maxPayloadBytes || records.length >= maxVideos) {
+                throw new Error("元データが上限（64 MiBまたは動画2,000本）を超えています。");
+              }
+              records.push(record);
+              cursor.continue();
+            } catch (cause) {
+              error = cause;
+              transaction.abort();
+            }
+          };
+        } catch (error) {
+          db.close();
+          reject(error);
+        }
+      };
+    });
+  }
+
+  // ZIP32の無圧縮エントリーに必要なCRC-32
+  const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
+    for (let i = 0; i < 8; i++) {
+      value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0);
+    }
+    return value;
+  });
+
+  function crc32(bytes) {
+    let crc = 0xffffffff;
+    for (const byte of bytes) {
+      crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  async function prepareEntry(path, blob) {
+    checkCancelled();
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    checkCancelled();
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const sha256 = Array.from(new Uint8Array(digest),
+      (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return { path, mimeType: blob.type, size: blob.size, sha256, crc: crc32(bytes), blob };
+  }
+
+  function buildZip(entries, date) {
+    const parts = [];
+    const directory = [];
+    let offset = 0;
+    let directorySize = 0;
+    const dosDate = ((date.getFullYear() - 1980) << 9) |
+      ((date.getMonth() + 1) << 5) | date.getDate();
+    const dosTime = (date.getHours() << 11) | (date.getMinutes() << 5) |
+      Math.floor(date.getSeconds() / 2);
+
+    for (const entry of entries) {
+      const name = encoder.encode(entry.path);
+      const local = new Uint8Array(30 + name.length);
+      const central = new Uint8Array(46 + name.length);
+      const l = new DataView(local.buffer);
+      const c = new DataView(central.buffer);
+      l.setUint32(0, 0x04034b50, true);
+      l.setUint16(4, 20, true);
+      l.setUint16(10, dosTime, true);
+      l.setUint16(12, dosDate, true);
+      l.setUint32(14, entry.crc, true);
+      l.setUint32(18, entry.size, true);
+      l.setUint32(22, entry.size, true);
+      l.setUint16(26, name.length, true);
+      local.set(name, 30);
+      c.setUint32(0, 0x02014b50, true);
+      c.setUint16(4, 20, true);
+      // バージョンからファイル名長まで、共通項目をコピー
+      central.set(local.subarray(4, 28), 6);
+      c.setUint32(42, offset, true);
+      central.set(name, 46);
+      parts.push(local, entry.blob);
+      directory.push(central);
+      offset += local.length + entry.size;
+      directorySize += central.length;
+    }
+
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, entries.length, true);
+    end.setUint16(10, entries.length, true);
+    end.setUint32(12, directorySize, true);
+    end.setUint32(16, offset, true);
+    return new Blob([...parts, ...directory, end.buffer], { type: "application/zip" });
+  }
+
+  function videoBackupMetadata(record) {
+    const metadata = { id: record.id, createdAt: record.createdAt };
+    for (const key of ["name", "category", "favorite"]) {
+      if (Object.prototype.hasOwnProperty.call(record, key)) {
+        metadata[key] = record[key];
+      }
+    }
+    return metadata;
+  }
+
+  function videoBackupPath(record) {
+    const mime = record.blob.type.split(";")[0].trim();
+    const extensions = new Map([
+      ["video/webm", "webm"], ["video/mp4", "mp4"], ["video/quicktime", "mov"],
+      ["video/ogg", "ogv"], ["application/ogg", "ogv"], ["video/x-m4v", "m4v"]
+    ]);
+    return "videos/" + record.id + "." + (extensions.get(mime) || "bin");
+  }
+
+  function releaseDownload() {
+    download.hidden = true;
+    download.removeAttribute("href");
+    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    downloadUrl = null;
+  }
+
+  cancel.addEventListener("click", () => {
+    cancelled = true;
+    cancel.disabled = true;
+    status.textContent = "バックアップを中止しています…";
+  });
+
+  window.addEventListener("pagehide", () => {
+    cancelled = true;
+    releaseDownload();
+  });
+
+  start.addEventListener("click", async () => {
+    if (busy || restoreInProgress || therapistScreen.hidden) return;
+    busy = true;
+    cancelled = false;
+    start.disabled = true;
+    cancel.hidden = false;
+    cancel.disabled = false;
+    releaseDownload();
+    status.textContent = "バックアップ対象を読み取り中…";
+    let summary = "";
+
+    try {
+      if (!window.crypto?.subtle) {
+        throw new Error("チェックサムの計算にはHTTPSなどの安全な環境が必要です。");
+      }
+      const date = new Date();
+      const history = readTrainingBackup();
+      const videos = await readBackupVideos(history.blob.size);
+      const bytes = videos.reduce((sum, record) => sum + record.blob.size, history.blob.size);
+      summary = "動画 " + videos.length + "件、履歴 " + history.count +
+        "件、元データ合計 " + formatStorageSize(bytes) + "。";
+      status.textContent = summary + " 履歴を検査中…";
+      const entries = [await prepareEntry("training-history.json", history.blob)];
+      const files = [];
+      for (const [index, record] of videos.entries()) {
+        status.textContent = summary + " 動画の検査 " + (index + 1) + "/" + videos.length + "…";
+        const entry = await prepareEntry(videoBackupPath(record), record.blob);
+        entries.push(entry);
+        files.push({ path: entry.path, mimeType: entry.mimeType, size: entry.size,
+          sha256: entry.sha256, video: videoBackupMetadata(record) });
+      }
+      const [historyEntry] = entries;
+      files.unshift({ path: historyEntry.path, mimeType: historyEntry.mimeType,
+        size: historyEntry.size, sha256: historyEntry.sha256 });
+      const backupId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const manifest = {
+        format: "ulvt-data-backup",
+        version: 1,
+        backupId,
+        createdAt: date.toISOString(),
+        videoCount: videos.length,
+        trainingHistoryCount: history.count,
+        files
+      };
+      status.textContent = summary + " ZIPを作成中…";
+      const manifestEntry = await prepareEntry("manifest.json",
+        new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" }));
+      checkCancelled();
+      const zip = buildZip([manifestEntry, ...entries], date);
+      downloadUrl = URL.createObjectURL(zip);
+      download.href = downloadUrl;
+      download.download = "ULVT_backup_" + manifest.createdAt.replace(/[:.]/g, "-") + ".zip";
+      download.hidden = false;
+      status.textContent = summary + " ZIPを作成しました（" + formatStorageSize(zip.size) +
+        "）。「ZIPを保存」を押してください。";
+    } catch (error) {
+      releaseDownload();
+      status.textContent = summary + (cancelled ? " バックアップを中止しました。" :
+        " バックアップを作成できませんでした。 " + (error?.message || "データの読み取りに失敗しました。"));
+    } finally {
+      busy = false;
+      start.disabled = false;
+      cancel.hidden = true;
+    }
+  });
+  const inspectFile = document.getElementById("ulvtBackupInspectFile");
+  const inspectStart = document.getElementById("ulvtBackupInspectStart");
+  const inspectStatus = document.getElementById("ulvtBackupInspectStatus");
+  const preview = document.getElementById("ulvtBackupPreview");
+  const restorePlanPanel = document.getElementById("ulvtRestorePlan");
+  const restoreSummary = document.getElementById("ulvtRestoreSummary");
+  const restoreConfirm = document.getElementById("ulvtRestoreConfirm");
+  const restoreStart = document.getElementById("ulvtRestoreStart");
+  const restoreCancel = document.getElementById("ulvtRestoreCancel");
+  const restoreStatus = document.getElementById("ulvtRestoreStatus");
+  const restoreResult = document.getElementById("ulvtRestoreResult");
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const maxManifestBytes = 2 * 1024 * 1024;
+  const maxZipBytes = 68 * 1024 * 1024;
+  const previewLimit = 50;
+  let inspecting = false;
+  let plannedRestore = null;
+  let restoreCancelled = false;
+  let restoreVideoTransaction = null;
+
+  async function readZipDirectory(file) {
+    if (file.size < 22 || file.size > maxZipBytes) {
+      throw new Error("ZIPのサイズが範囲外です（上限68 MiB）。");
+    }
+    const end = new DataView(await file.slice(file.size - 22).arrayBuffer());
+    if (end.getUint32(0, true) !== 0x06054b50 ||
+        end.getUint32(4, true) !== 0 || end.getUint16(20, true) !== 0) {
+      throw new Error("ZIPの終端が不正です。切断されたZIPやコメント付きZIPは検査できません。");
+    }
+    const count = end.getUint16(10, true);
+    const length = end.getUint32(12, true);
+    const offset = end.getUint32(16, true);
+    if (count < 2 || count > maxVideos + 2 || end.getUint16(8, true) !== count ||
+        length < count * 46 || length > count * (46 + 64) ||
+        offset + length !== file.size - 22) {
+      throw new Error("ZIPのファイル件数または中央ディレクトリの位置が不正です。");
+    }
+    const bytes = new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+    const directory = new DataView(bytes.buffer);
+    const entries = new Map();
+    let at = 0;
+    let payloadBytes = 0;
+    for (let i = 0; i < count; i++) {
+      if (at + 46 > length || directory.getUint32(at, true) !== 0x02014b50) {
+        throw new Error("ZIPのファイル一覧が破損しています。");
+      }
+      const nameLength = directory.getUint16(at + 28, true);
+      const next = at + 46 + nameLength;
+      if (!nameLength || nameLength > 64 || next > length ||
+          directory.getUint16(at + 30, true) !== 0 ||
+          directory.getUint16(at + 32, true) !== 0 ||
+          directory.getUint16(at + 34, true) !== 0) {
+        throw new Error("ZIPのファイル一覧に未対応の項目があります。");
+      }
+      const size = directory.getUint32(at + 24, true);
+      if (directory.getUint16(at + 8, true) !== 0 ||
+          directory.getUint16(at + 10, true) !== 0 ||
+          directory.getUint32(at + 20, true) !== size) {
+        throw new Error("対応するのはULVT形式の無圧縮・暗号化なしのZIPです。");
+      }
+      const nameBytes = bytes.subarray(at + 46, next);
+      const path = String.fromCharCode(...nameBytes);
+      if (!/^(manifest\.json|training-history\.json|videos\/[1-9][0-9]*\.(mp4|webm|mov|ogv|m4v|bin))$/.test(path) ||
+          /[^\x21-\x7e]/.test(path)) {
+        throw new Error("ZIP内に不正または未対応のパスがあります。");
+      }
+      if (entries.has(path)) throw new Error("ZIP内のパスが重複しています。");
+      const localOffset = directory.getUint32(at + 42, true);
+      const dataOffset = localOffset + 30 + nameLength;
+      if (dataOffset + size > offset) throw new Error("ZIP内のファイル位置またはサイズが不正です。");
+      if (path === "manifest.json") {
+        if (size > maxManifestBytes) throw new Error("manifest.jsonが上限（2 MiB）を超えています。");
+      } else {
+        payloadBytes += size;
+        if (payloadBytes > maxPayloadBytes ||
+            (path === "training-history.json" && size > maxHistoryChars * 3)) {
+          throw new Error("ZIP内の元データがサイズ上限を超えています。");
+        }
+      }
+      entries.set(path, { path, localOffset, dataOffset, size, crc: directory.getUint32(at + 16, true) });
+      at = next;
+    }
+    if (at !== length || !entries.has("manifest.json") || !entries.has("training-history.json")) {
+      throw new Error("ZIPのファイル一覧に不一致があるか、必須ファイルがありません。");
+    }
+    let nextOffset = 0;
+    for (const entry of [...entries.values()].sort((a, b) => a.localOffset - b.localOffset)) {
+      if (entry.localOffset !== nextOffset) throw new Error("ZIP内に重複または余分なデータ領域があります。");
+      const header = new DataView(await file.slice(entry.localOffset, entry.dataOffset).arrayBuffer());
+      const name = String.fromCharCode(...new Uint8Array(header.buffer, 30));
+      if (header.getUint32(0, true) !== 0x04034b50 ||
+          header.getUint16(6, true) !== 0 || header.getUint16(8, true) !== 0 ||
+          header.getUint32(14, true) !== entry.crc || header.getUint32(18, true) !== entry.size ||
+          header.getUint32(22, true) !== entry.size || header.getUint16(26, true) !== entry.path.length ||
+          header.getUint16(28, true) !== 0 || name !== entry.path) {
+        throw new Error("ZIPのヘッダーとファイル一覧が一致しません。");
+      }
+      nextOffset = entry.dataOffset + entry.size;
+    }
+    if (nextOffset !== offset) throw new Error("ZIP内に一覧にないデータがあります。");
+    return { entries, payloadBytes };
+  }
+
+  async function readZipEntry(file, entry, expectedHash) {
+    const bytes = new Uint8Array(await file.slice(entry.dataOffset, entry.dataOffset + entry.size).arrayBuffer());
+    if (bytes.length !== entry.size || crc32(bytes) !== entry.crc) {
+      throw new Error(entry.path + " のサイズまたはCRC-32が一致しません。");
+    }
+    if (expectedHash) {
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const actual = Array.from(new Uint8Array(digest),
+        (byte) => byte.toString(16).padStart(2, "0")).join("");
+      if (actual !== expectedHash) throw new Error(entry.path + " のSHA-256が一致しません。");
+    }
+    return bytes;
+  }
+
+  function parseBackupJson(bytes, path) {
+    try {
+      return JSON.parse(decoder.decode(bytes));
+    } catch {
+      throw new Error(path + " は有効なUTF-8のJSONではありません。");
+    }
+  }
+
+  const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const owns = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+  const nonnegativeInt = (value) => Number.isSafeInteger(value) && value >= 0;
+  function isBackupDate(value) {
+    if (typeof value !== "string" || value.length > 27) return false;
+    const time = Date.parse(value);
+    return Number.isFinite(time) && new Date(time).toISOString() === value;
+  }
+
+  function validateBackupManifest(manifest, entries) {
+    if (!isRecord(manifest) || manifest.format !== "ulvt-data-backup") {
+      throw new Error("ULVTバックアップの識別子が一致しません。");
+    }
+    if (manifest.version !== 1) throw new Error("対応していないバックアップ形式バージョンです。");
+    if (typeof manifest.backupId !== "string" || manifest.backupId.length !== 32 ||
+        !/^[a-f0-9]{32}$/.test(manifest.backupId) ||
+        !isBackupDate(manifest.createdAt) || !nonnegativeInt(manifest.videoCount) ||
+        !nonnegativeInt(manifest.trainingHistoryCount) || !Array.isArray(manifest.files) ||
+        manifest.files.length !== entries.size - 1 || manifest.videoCount !== entries.size - 2) {
+      throw new Error("manifest.jsonの必須項目またはファイル件数が不正です。");
+    }
+    const paths = new Set();
+    const ids = new Set();
+    for (const item of manifest.files) {
+      if (!isRecord(item) || item.path === "manifest.json" || !entries.has(item.path) || paths.has(item.path)) {
+        throw new Error("manifest.jsonとZIPのファイル一覧が一致しません。");
+      }
+      paths.add(item.path);
+      if (item.size !== entries.get(item.path).size ||
+          typeof item.sha256 !== "string" || item.sha256.length !== 64 ||
+          !/^[a-f0-9]{64}$/.test(item.sha256) ||
+          typeof item.mimeType !== "string" || item.mimeType.length > 255 ||
+          /[^\x20-\x7e]/.test(item.mimeType) ||
+          (item.mimeType !== "" && !/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:;[\x20-\x7e]+)?$/.test(item.mimeType))) {
+        throw new Error(item.path + " のサイズ、SHA-256またはMIMEタイプが不正です。");
+      }
+      if (item.path === "training-history.json") {
+        if (item.mimeType !== "application/json" || owns(item, "video")) {
+          throw new Error("訓練履歴の管理情報が不正です。");
+        }
+        continue;
+      }
+      const video = item.video;
+      if (!isRecord(video) || !Number.isSafeInteger(video.id) || video.id < 1 ||
+          ids.has(video.id) || !isBackupDate(video.createdAt) ||
+          item.path !== videoBackupPath({ id: video.id, blob: { type: item.mimeType } }) ||
+          (owns(video, "name") && (typeof video.name !== "string" || video.name.length > 50)) ||
+          (owns(video, "category") && !MODEL_CATEGORIES.includes(video.category)) ||
+          (owns(video, "favorite") && typeof video.favorite !== "boolean")) {
+        throw new Error(item.path + " の動画IDまたは管理情報が不正です。");
+      }
+      ids.add(video.id);
+    }
+  }
+
+  function validateTrainingHistory(history, count) {
+    if (!Array.isArray(history) || history.length !== count) {
+      throw new Error("訓練履歴の形式または件数が一致しません。");
+    }
+    for (const [index, row] of history.entries()) {
+      if (!isRecord(row) || !isBackupDate(row.startedAt) || !isBackupDate(row.endedAt) ||
+          Date.parse(row.endedAt) < Date.parse(row.startedAt) ||
+          typeof row.exercise !== "string" || !row.exercise.trim() || row.exercise.length > 200 ||
+          !nonnegativeInt(row.durationMs) || !nonnegativeInt(row.count)) {
+        throw new Error("訓練履歴の " + (index + 1) + " 行目に不正な項目があります。");
+      }
+    }
+  }
+
+  async function inspectBackup(file, check = () => {}) {
+    check();
+    const { entries, payloadBytes } = await readZipDirectory(file);
+    const manifest = parseBackupJson(await readZipEntry(file, entries.get("manifest.json")), "manifest.json");
+    validateBackupManifest(manifest, entries);
+    let trainingHistory;
+    for (const [index, item] of manifest.files.entries()) {
+      check();
+      inspectStatus.textContent = "ファイルを検査中 " + (index + 1) + "/" + manifest.files.length + "…";
+      const bytes = await readZipEntry(file, entries.get(item.path), item.sha256);
+      if (item.path === "training-history.json") {
+        const history = parseBackupJson(bytes, item.path);
+        validateTrainingHistory(history, manifest.trainingHistoryCount);
+        trainingHistory = history;
+      }
+    }
+    return { manifest, entries, trainingHistory, historyPreview: trainingHistory.slice(0, previewLimit), payloadBytes };
+  }
+
+  function addPreviewText(parent, tag, value) {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    parent.appendChild(node);
+    return node;
+  }
+
+  function showBackupPreview({ manifest, historyPreview, payloadBytes }) {
+    addPreviewText(preview, "h4", "バックアップ情報");
+    const info = addPreviewText(preview, "ul", "");
+    for (const [label, value] of [
+      ["バックアップID", manifest.backupId],
+      ["作成日時", new Date(manifest.createdAt).toLocaleString("ja-JP")],
+      ["形式バージョン", manifest.version],
+      ["動画件数", manifest.videoCount + "件"],
+      ["訓練履歴件数", manifest.trainingHistoryCount + "件"],
+      ["元データ合計", formatStorageSize(payloadBytes)]
+    ]) {
+      addPreviewText(info, "li", label + "：" + value);
+    }
+    addPreviewText(preview, "h4", "動画一覧");
+    if (!manifest.videoCount) addPreviewText(preview, "p", "動画はありません。");
+    const videos = addPreviewText(preview, "ul", "");
+    for (const { video, size } of manifest.files.filter((item) => item.video).slice(0, previewLimit)) {
+      const name = owns(video, "name") ? video.name || "（空欄）" : "未設定";
+      const category = owns(video, "category") ? video.category : "未設定";
+      const favorite = owns(video, "favorite") ? (video.favorite ? "登録あり" : "登録なし") : "未設定";
+      addPreviewText(videos, "li",
+        "元ID " + video.id + "｜" + name + "｜カテゴリ " + category +
+        "｜お気に入り " + favorite + "｜保存 " + new Date(video.createdAt).toLocaleString("ja-JP") +
+        "｜" + formatStorageSize(size));
+    }
+    if (manifest.videoCount > previewLimit) addPreviewText(preview, "p", "動画は先頭50件を表示しています。");
+    addPreviewText(preview, "h4", "訓練履歴");
+    if (!historyPreview.length) addPreviewText(preview, "p", "訓練履歴はありません。");
+    const history = addPreviewText(preview, "ul", "");
+    for (const row of historyPreview) {
+      addPreviewText(history, "li", new Date(row.startedAt).toLocaleString("ja-JP") + "｜" +
+        row.exercise + "｜" + (row.durationMs / 1000) + "秒｜" + row.count + "回");
+    }
+    if (manifest.trainingHistoryCount > previewLimit) {
+      addPreviewText(preview, "p", "訓練履歴は先頭50件を表示しています。");
+    }
+    preview.hidden = false;
+  }
+
+  function clearBackupPreview() {
+    preview.hidden = true;
+    preview.replaceChildren();
+    clearRestorePlan();
+  }
+
+  function clearRestorePlan() {
+    plannedRestore = null;
+    restorePlanPanel.hidden = true;
+    restoreConfirm.checked = false;
+    restoreStart.disabled = true;
+    restoreSummary.replaceChildren();
+  }
+
+  function historyIdentity(row) {
+    return JSON.stringify([row.startedAt, row.endedAt, row.exercise, row.durationMs, row.count]);
+  }
+
+  function planTrainingAdditions(existing, incoming) {
+    const counts = new Map();
+    for (const row of existing) {
+      const key = historyIdentity(row);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const additions = [];
+    for (const row of incoming) {
+      const key = historyIdentity(row);
+      const count = counts.get(key) || 0;
+      if (count) counts.set(key, count - 1);
+      else additions.push(row);
+    }
+    return additions;
+  }
+
+  // 任意項目がない場合と、値が設定されている場合を分けて比較する
+  function videoIdentity(record, mimeType) {
+    return JSON.stringify([record.createdAt, mimeType,
+      ...["name", "category", "favorite"].map((key) => [owns(record, key), record[key]])]);
+  }
+
+  function videoSnapshot(videos) {
+    return JSON.stringify(videos.map((video) => {
+      if (!Number.isSafeInteger(video.id) || video.id < 1 || !(video.blob instanceof Blob)) {
+        throw new Error("端末内に読み取れない動画があります。");
+      }
+      return [video.id, video.blob.size, videoIdentity(video, video.blob.type)];
+    }));
+  }
+
+  function addVideoIdentity(index, bytes, metadata) {
+    if (!index.has(bytes)) index.set(bytes, new Set());
+    index.get(bytes).add(metadata);
+  }
+
+  async function planVideoAdditions(existing, incoming, check = () => {}) {
+    const sizes = new Set(incoming.map((item) => item.size));
+    const occupied = new Set(existing.map((video) => video.id));
+    const identities = new Map();
+    const comparedHashes = [];
+    for (const video of existing) {
+      check();
+      if (!sizes.has(video.blob.size)) continue;
+      const digest = await crypto.subtle.digest("SHA-256", await video.blob.arrayBuffer());
+      const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      comparedHashes.push([video.id, hash]);
+      addVideoIdentity(identities, video.blob.size + ":" + hash, videoIdentity(video, video.blob.type));
+    }
+    const additions = [];
+    const conflicts = [];
+    let duplicates = 0;
+    for (const item of incoming) {
+      const bytes = item.size + ":" + item.sha256;
+      const metadata = videoIdentity(item.video, item.mimeType);
+      const matching = identities.get(bytes);
+      if (matching?.has(metadata)) {
+        duplicates++;
+      } else if (matching) {
+        conflicts.push(item);
+      } else {
+        // 極端に大きい元IDで自動採番の余地を使い切らない
+        const keepId = !occupied.has(item.video.id) &&
+          item.video.id < Number.MAX_SAFE_INTEGER - maxVideos;
+        additions.push({ item, keepId });
+        addVideoIdentity(identities, bytes, metadata);
+      }
+    }
+    return { additions, conflicts, duplicates, comparedHashes };
+  }
+
+  async function estimateRestoreSpace() {
+    try {
+      const estimate = await navigator.storage?.estimate?.();
+      if (Number.isFinite(estimate?.quota) && Number.isFinite(estimate.usage)) {
+        return Math.max(0, estimate.quota - estimate.usage);
+      }
+    } catch {
+      // 実際の書き込み結果で判定する
+    }
+    return null;
+  }
+
+  function checkRestoreSpace(needed, available) {
+    if (available !== null && needed > available) {
+      throw new Error("推定空き容量が不足しています（必要 " + formatStorageSize(needed) +
+        "、空き " + formatStorageSize(available) + "）。空き容量を確認してください。");
+    }
+  }
+
+  async function makeRestorePlan(file, inspected, check = () => {}) {
+    const rawHistory = localStorage.getItem(STORAGE_KEY);
+    let history;
+    try {
+      history = JSON.parse(rawHistory ?? "[]");
+    } catch {
+      throw new Error("端末の訓練履歴をJSONとして読み取れません。");
+    }
+    validateTrainingHistory(history, Array.isArray(history) ? history.length : 0);
+    const existing = await getSavedModelVideos(false);
+    const snapshot = videoSnapshot(existing);
+    const videos = await planVideoAdditions(existing, inspected.manifest.files.filter((item) => item.video), check);
+    const newHistory = planTrainingAdditions(history, inspected.trainingHistory);
+    const nextHistory = newHistory.length ? JSON.stringify([...history, ...newHistory]) : rawHistory;
+    const videoBytes = videos.additions.reduce((sum, { item }) => sum + item.size, 0);
+    const needed = videoBytes + (newHistory.length ? 2 * Math.max(0, nextHistory.length - (rawHistory?.length || 0)) : 0);
+    return { file, manifest: inspected.manifest, entries: inspected.entries,
+      rawHistory, nextHistory, snapshot, videos, historyAddCount: newHistory.length,
+      historyDuplicates: inspected.trainingHistory.length - newHistory.length,
+      needed, available: await estimateRestoreSpace() };
+  }
+
+  function showRestorePlan(plan) {
+    clearRestorePlan();
+    // 承認待ちには比較結果だけを保持し、書き込み用の履歴は実行時に作り直す
+    plannedRestore = { ...plan, nextHistory: null };
+    const list = addPreviewText(restoreSummary, "ul", "");
+    for (const [label, value] of [
+      ["追加予定の動画", plan.videos.additions.length + "件"],
+      ["重複でスキップする動画", plan.videos.duplicates + "件"],
+      ["管理情報が競合しスキップする動画", plan.videos.conflicts.length + "件"],
+      ["新しいIDで追加する動画", plan.videos.additions.filter(({ keepId }) => !keepId).length + "件"],
+      ["追加予定の訓練履歴", plan.historyAddCount + "件"],
+      ["重複でスキップする訓練履歴", plan.historyDuplicates + "件"],
+      ["推定必要容量", formatStorageSize(plan.needed)],
+      ["ブラウザ領域の推定空き容量", plan.available === null ? "取得できません" : formatStorageSize(plan.available)]
+    ]) addPreviewText(list, "li", label + "：" + value);
+    if (plan.videos.conflicts.length) {
+      const conflicts = addPreviewText(restoreSummary, "ul", "");
+      for (const { video } of plan.videos.conflicts.slice(0, previewLimit)) {
+        addPreviewText(conflicts, "li", "管理情報の競合｜元ID " + video.id + "｜" + (video.name || "名称なし"));
+      }
+      if (plan.videos.conflicts.length > previewLimit) addPreviewText(restoreSummary, "p", "競合は先頭50件まで表示しています。");
+    }
+    if (!hasDataWriteLock()) {
+      addPreviewText(restoreSummary, "p", "この環境では保存処理を排他できないため、検査とプレビューのみ利用できます。");
+    }
+    addPreviewText(restoreSummary, "p", "復元前に、別のタブやウィンドウで開いているULVTを閉じてください。");
+    restoreConfirm.disabled = !hasDataWriteLock() || !(plan.videos.additions.length || plan.historyAddCount);
+    restorePlanPanel.hidden = false;
+  }
+
+  async function addRestoreVideos(plan) {
+    if (!plan.videos.additions.length) return [];
+    const db = await openModelDB();
+    try {
+      checkRestoreReady();
+      const records = plan.videos.additions.map(({ item, keepId }) => {
+        const entry = plan.entries.get(item.path);
+        const record = { ...videoBackupMetadata(item.video),
+          blob: plan.file.slice(entry.dataOffset, entry.dataOffset + entry.size, item.mimeType) };
+        if (!keepId) delete record.id;
+        return { record, sourceId: item.video.id, keepId };
+      }).sort((a, b) => Number(b.keepId) - Number(a.keepId));
+      return await new Promise((resolve, reject) => {
+        const transaction = db.transaction(MODEL_STORE_NAME, "readwrite");
+        restoreVideoTransaction = transaction;
+        const store = transaction.objectStore(MODEL_STORE_NAME);
+        const existing = store.getAll();
+        const added = [];
+        let failure;
+        transaction.oncomplete = () => resolve(added);
+        transaction.onabort = () => reject(failure || (restoreCancelled
+          ? new Error("画面を離れたため、未確定の動画追加を取り消しました。")
+          : transaction.error || new Error("動画の追加を取り消しました。")));
+        existing.onsuccess = () => {
+          try {
+            checkRestoreReady();
+            if (videoSnapshot(existing.result) !== plan.snapshot) {
+              throw new Error("端末の動画が変更されました。ZIPを再検査してください。");
+            }
+            // 読み取りと追加を同じトランザクション内で実行する
+            for (const { record, sourceId } of records) {
+              const request = store.add(record);
+              request.onsuccess = () => {
+                if (!Number.isSafeInteger(request.result) || request.result < 1) {
+                  failure = new Error("安全な動画IDを採番できません。");
+                  transaction.abort();
+                  return;
+                }
+                added.push({ sourceId, id: request.result, record });
+              };
+            }
+          } catch (error) {
+            failure = error;
+            transaction.abort();
+          }
+        };
+      });
+    } finally {
+      restoreVideoTransaction = null;
+      db.close();
+    }
+  }
+
+  function checkRestoreReady() {
+    if (restoreCancelled) throw new Error("復元を中止しました。確定済みのデータは保持されます。");
+    if (trainingRunning || trainingSavePending || mediaRecorder) {
+      throw new Error("練習または撮影・保存を終了してから復元してください。");
+    }
+  }
+
+  function setRestoreBusy(busy) {
+    restoreInProgress = busy;
+    inspectFile.disabled = busy;
+    inspectStart.disabled = busy || !inspectFile.files.length;
+    start.disabled = busy;
+    restoreConfirm.disabled = busy;
+    restoreStart.disabled = true;
+    updateTrainingButtons();
+    updatePatientDisplay();
+    updateULVTCaptureButtons();
+  }
+
+  function reportRestoreResult(plan, videoAdded, historyAdded, errors, attempted) {
+    restoreResult.replaceChildren();
+    const list = addPreviewText(restoreResult, "ul", "");
+    for (const [label, value] of [
+      ["動画", "追加 " + videoAdded.length + "件／重複スキップ " + plan.videos.duplicates +
+        "件／競合スキップ " + plan.videos.conflicts.length + "件／" +
+        (attempted.videos ? "失敗 " : "未実行 ") + (plan.videos.additions.length - videoAdded.length) + "件"],
+      ["訓練履歴", "追加 " + historyAdded + "件／重複スキップ " + plan.historyDuplicates +
+        "件／" + (attempted.history ? "失敗 " : "未実行 ") + (plan.historyAddCount - historyAdded) + "件"]
+    ]) addPreviewText(list, "li", label + "：" + value);
+    const changedIds = videoAdded.filter(({ sourceId, id }) => sourceId !== id);
+    for (const { sourceId, id } of changedIds) {
+      addPreviewText(list, "li", "動画ID " + sourceId + " → " + id);
+    }
+    for (const message of errors) addPreviewText(list, "li", message);
+    const outcome = errors.length
+      ? (videoAdded.length || historyAdded ? "一部のみ完了、または保存後の確認に失敗しました。" : "データを追加できませんでした。")
+      : "復元が完了しました。";
+    restoreStatus.textContent = outcome + " 再実行する場合はZIPを再検査してください。";
+  }
+
+  restoreConfirm.addEventListener("change", () => {
+    restoreStart.disabled = !plannedRestore || !restoreConfirm.checked || restoreInProgress;
+  });
+  restoreCancel.addEventListener("click", () => {
+    restoreCancelled = true;
+    restoreCancel.disabled = true;
+    restoreStatus.textContent = "復元を中止しています…";
+  });
+
+  function stopRestoreOnExit() {
+    if (!restoreInProgress) return;
+    restoreCancelled = true;
+    if (restoreVideoTransaction) {
+      try {
+        restoreVideoTransaction.abort();
+      } catch (error) {
+        // 確定済みのトランザクションは取り消せない
+        if (error.name !== "InvalidStateError") console.error(error);
+      }
+    }
+  }
+  window.addEventListener("pagehide", stopRestoreOnExit);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopRestoreOnExit();
+  });
+
+  restoreStart.addEventListener("click", async () => {
+    const approved = plannedRestore;
+    if (!approved || !restoreConfirm.checked || inspecting || busy || restoreInProgress ||
+        therapistScreen.hidden || !hasDataWriteLock() || approved.file !== inspectFile.files[0]) return;
+    restoreCancelled = false;
+    try {
+      checkRestoreReady();
+    } catch (error) {
+      restoreStatus.textContent = error.message;
+      return;
+    }
+    setRestoreBusy(true);
+    restoreCancel.hidden = false;
+    restoreCancel.disabled = false;
+    restoreResult.replaceChildren();
+    restoreStatus.textContent = "ZIPと現在の保存データを再確認中…";
+    let plan = approved;
+    let videoAdded = [];
+    let historyAdded = 0;
+    const attempted = { videos: false, history: false };
+    const errors = [];
+    try {
+      await navigator.locks.request(HISTORY_WRITE_LOCK, { ifAvailable: true }, async (lock) => {
+        if (!lock) throw new Error("別の画面で保存または復元中です。処理が終わってから再検査してください。");
+        checkRestoreReady();
+        checkRestoreSpace(approved.needed, await estimateRestoreSpace());
+        checkRestoreReady();
+        inspectStatus.textContent = "ZIPを再検査中…";
+        const inspected = await inspectBackup(approved.file, checkRestoreReady);
+        inspectStatus.textContent = "ZIPの再検査を通過しました。";
+        const current = await makeRestorePlan(approved.file, inspected, checkRestoreReady);
+        checkRestoreReady();
+        if (current.snapshot !== approved.snapshot || current.rawHistory !== approved.rawHistory ||
+            JSON.stringify(current.manifest) !== JSON.stringify(approved.manifest) ||
+            JSON.stringify(current.videos) !== JSON.stringify(approved.videos)) {
+          throw new Error("検査後に保存データが変わりました。復元予定を確認し直してください。");
+        }
+        plan = current;
+        checkRestoreSpace(plan.needed, plan.available);
+        restoreCancel.hidden = true;
+        restoreStatus.textContent = "データを追加中…";
+        attempted.videos = plan.videos.additions.length > 0;
+        videoAdded = await addRestoreVideos(plan);
+        if (plan.historyAddCount) checkRestoreReady();
+        attempted.history = plan.historyAddCount > 0;
+        if (attempted.history) {
+          if (localStorage.getItem(STORAGE_KEY) !== plan.rawHistory) {
+            throw new Error("復元中に訓練履歴が変わりました。履歴の追加を中止しました。");
+          }
+          localStorage.setItem(STORAGE_KEY, plan.nextHistory);
+          historyAdded = plan.historyAddCount;
+          if (localStorage.getItem(STORAGE_KEY) !== plan.nextHistory) {
+            throw new Error("訓練履歴の保存後の照合に失敗しました。");
+          }
+        }
+      });
+    } catch (error) {
+      if (inspectStatus.textContent.includes("検査中")) {
+        clearBackupPreview();
+        inspectStatus.textContent = "ZIPの再検査を完了できませんでした。";
+      }
+      errors.push(restoreErrorMessage(error));
+    } finally {
+      try {
+        if (videoAdded.length) {
+          const saved = new Map((await getSavedModelVideos(false)).map((video) => [video.id, video]));
+          for (const { id, record } of videoAdded) {
+            const actual = saved.get(id);
+            if (!actual || actual.blob.size !== record.blob.size ||
+                videoIdentity(actual, actual.blob.type) !== videoIdentity(record, record.blob.type)) {
+              throw new Error("動画ID " + id + " の保存後の照合に失敗しました。");
+            }
+          }
+          await displaySavedModelVideos();
+          await updateModelStorageInfo();
+        }
+        if (historyAdded) {
+          showHistory();
+        }
+      } catch (error) {
+        errors.push(error?.message || "保存後の確認に失敗しました。");
+      }
+      clearRestorePlan();
+      reportRestoreResult(plan, videoAdded, historyAdded, errors, attempted);
+      restoreCancel.hidden = true;
+      setRestoreBusy(false);
+    }
+  });
+
+  function restoreErrorMessage(error) {
+    if (error?.name === "QuotaExceededError") return "保存容量が不足しています。空き容量を確認してください。";
+    if (error?.name === "RangeError") {
+      return "読み取り範囲または処理のメモリ上限を超えました。小さいZIPで確認してください。";
+    }
+    return error?.message || "復元処理でエラーが発生しました。";
+  }
+
+  inspectFile.addEventListener("change", () => {
+    clearBackupPreview();
+    inspectStatus.textContent = "";
+    restoreStatus.textContent = "";
+    restoreResult.replaceChildren();
+    inspectStart.disabled = !inspectFile.files.length;
+  });
+
+  inspectStart.addEventListener("click", async () => {
+    const file = inspectFile.files[0];
+    if (inspecting || restoreInProgress || !file || therapistScreen.hidden) return;
+    inspecting = true;
+    inspectFile.disabled = true;
+    inspectStart.disabled = true;
+    clearBackupPreview();
+    restoreStatus.textContent = "";
+    restoreResult.replaceChildren();
+    inspectStatus.textContent = "ZIPの構造を検査中…";
+    try {
+      if (!window.crypto?.subtle) throw new Error("検査にはHTTPSなどの安全な環境が必要です。");
+      const inspected = await inspectBackup(file);
+      showBackupPreview(inspected);
+      inspectStatus.textContent = "復元可能な形式です（内容検査済み・復元未実施）";
+      restoreStatus.textContent = "端末の保存データと照合中…";
+      try {
+        showRestorePlan(await makeRestorePlan(file, inspected));
+        restoreStatus.textContent = "";
+      } catch (error) {
+        restoreStatus.textContent = "復元予定を作成できませんでした。 " + restoreErrorMessage(error);
+      }
+    } catch (error) {
+      clearBackupPreview();
+      inspectStatus.textContent = "検査に失敗しました。 " + restoreErrorMessage(error);
+    } finally {
+      inspecting = false;
+      inspectFile.disabled = false;
+      inspectStart.disabled = !inspectFile.files.length;
+    }
+  });
+})();
 </script>
 </body>
 </html>
