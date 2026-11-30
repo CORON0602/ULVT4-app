@@ -3240,6 +3240,7 @@ updateModelTransform();
   let trainingRunning = false;
   let trainingStartedAt = null;
   let trainingEndedAt = null;
+  let trainingExercise = null;
 
   let trainingStartTime = 0;
   let elapsedMilliseconds = 0;
@@ -3315,6 +3316,7 @@ updateModelTransform();
     trainingRunning = true;
     trainingStartedAt = new Date();
     trainingEndedAt = null;
+    trainingExercise = exerciseSelect.value;
 
     trainingStartTime = performance.now();
     elapsedMilliseconds = 0;
@@ -3430,7 +3432,7 @@ updateModelTransform();
     const record = {
       startedAt: trainingStartedAt.toISOString(),
       endedAt: trainingEndedAt.toISOString(),
-      exercise: exerciseSelect.value,
+      exercise: trainingExercise,
       durationMs: Math.round(elapsedMilliseconds),
       count: exerciseCount
     };
@@ -3624,7 +3626,7 @@ updateModelTransform();
       countDisplay.textContent;
 
     patientExerciseName.textContent =
-      exerciseSelect.value;
+      trainingRunning ? trainingExercise : exerciseSelect.value;
 
     patientStart.disabled = trainingRunning;
     patientAddCount.disabled = !trainingRunning;
