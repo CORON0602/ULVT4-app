@@ -126,11 +126,13 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  transform: var(--model-flip, none);
 }
 
 /* モデル動画の左右反転 */
-.mirrored {
-  transform: scaleX(-1);
+#recordedVideo.mirrored,
+#modelOverlayVideo.mirrored {
+  --model-flip: scaleX(-1);
 }
 
 /* 撮影できないときのボタン */
@@ -174,7 +176,6 @@ button:disabled {
 /* モデル動画 */
 #modelOverlayVideo {
   z-index: 2;
-  transform: none;
   opacity: 0.5;
   pointer-events: none;
 }
@@ -2389,7 +2390,7 @@ body.ulvt-pseudo-active:has(
 
 <div class="buttons">
   <button id="flipButton" class="start">
-    左右反転 ON
+    左右反転 OFF
   </button>
 </div>
 
@@ -2410,7 +2411,7 @@ body.ulvt-pseudo-active:has(
     playsinline>
   </video>
 
-  <!-- 左右反転したモデル動画 -->
+  <!-- 重ね合わせ用のモデル動画 -->
   <video
     id="modelOverlayVideo"
     muted
@@ -2714,11 +2715,8 @@ body.ulvt-pseudo-active:has(
   let mediaRecorder = null;
   let recordedChunks = [];
   let recordedUrl = null;
-  let isMirrored = false;
 
   stopRecButton.disabled = true;
-  recordedVideo.classList.remove("mirrored");
-  flipButton.textContent = "左右反転 OFF";
 
   // 撮影開始
   function startRecording() {
@@ -2848,26 +2846,6 @@ try {
     startRecButton.disabled = false;
   }
 
-  // 左右反転の切り替え
-  function toggleFlip() {
-
-  isMirrored = !isMirrored;
-
-  // 撮影後のモデル動画の表示を変更
-  recordedVideo.classList.toggle(
-    "mirrored",
-    isMirrored
-  );
-
-  // ボタン表示を変更
-  flipButton.textContent = isMirrored
-    ? "左右反転 ON"
-    : "左右反転 OFF";
-
-  // 重ね合わせ動画にも設定を反映
-  updateModelTransform();
-}
-
   // ボタンと機能を接続
   startRecButton.addEventListener(
     "click", startRecording
@@ -2875,10 +2853,6 @@ try {
 
   stopRecButton.addEventListener(
     "click", stopRecording
-  );
-
-  flipButton.addEventListener(
-    "click", toggleFlip
   );
 
   // カメラ停止時は撮影も終了
@@ -2969,8 +2943,6 @@ try {
 
       // 撮影したモデル動画を読み込む
       modelOverlayVideo.src = recordedUrl;
-
-      // 第4回の反転設定と同期
 
       // スライダーの設定を反映
       modelOverlayVideo.style.opacity =
@@ -3087,14 +3059,28 @@ updateModelTransform();
   let modelY = 0;
   let modelScale = 1;
 
-  // 位置・大きさ・左右反転を反映
+  let isMirrored = false;
+
+  function setModelMirrored(mirrored) {
+    isMirrored = mirrored;
+    recordedVideo.classList.toggle("mirrored", mirrored);
+    modelOverlayVideo.classList.toggle("mirrored", mirrored);
+    flipButton.textContent = mirrored ? "左右反転 ON" : "左右反転 OFF";
+  }
+
+  function toggleFlip() {
+    setModelMirrored(!isMirrored);
+  }
+
+  flipButton.addEventListener("click", toggleFlip);
+  // 新規撮影と保存済み動画の読み込みで同じ初期状態に戻す
+  recordedVideo.addEventListener("loadstart", () => setModelMirrored(false));
+
+  // 位置・大きさを反映し、左右反転はモデル動画共通のCSS設定から取得
   function updateModelTransform() {
-
-    const flip = isMirrored ? -1 : 1;
-
     modelOverlayVideo.style.transform =
       `translate(${modelX}px, ${modelY}px)
-       scale(${flip * modelScale}, ${modelScale})`;
+       scale(${modelScale}) var(--model-flip, scaleX(1))`;
   }
 
   // 再生速度を変更
