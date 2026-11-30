@@ -1,6 +1,6 @@
 // 同じ配信元にある別アプリのキャッシュと区別する
 const CACHE_PREFIX = "ulvt-cache:" + self.registration.scope + ":";
-const CACHE_NAME = CACHE_PREFIX + "v22";
+const CACHE_NAME = CACHE_PREFIX + "v23";
 
 const FILES_TO_CACHE = [
   "./",

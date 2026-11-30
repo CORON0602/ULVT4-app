@@ -2120,8 +2120,7 @@ body.ulvt-pseudo-active:has(
     
 <input
   type="checkbox"
-  id="ulvt32PreviewCorrection"
-  checked>
+  id="ulvt32PreviewCorrection">
     撮影画面の左右を補正する
   </label>
 
@@ -5955,18 +5954,11 @@ document.getElementById(
     ulvt32UpdatePreview
   );
   
-/* 第32回：カメラ別の初期補正 */
+/* 撮影プレビューの初期補正 */
 
-// 選択したカメラに応じて補正設定を変更
+// 前面・背面ともに補正OFFから始める
 function ulvt32SetDefaultCorrection() {
-
-  const isFrontCamera =
-    ulvt32CameraSelect.value === "user";
-
-  // 前面：補正ON、背面：補正OFF
-  ulvt32PreviewCorrection.checked =
-    isFrontCamera;
-
+  ulvt32PreviewCorrection.checked = false;
   ulvt32UpdatePreview();
 }
 
