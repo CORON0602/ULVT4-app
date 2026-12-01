@@ -1,6 +1,9 @@
 // 同じ配信元にある別アプリのキャッシュと区別する
 const CACHE_PREFIX = "ulvt-cache:" + self.registration.scope + ":";
-const CACHE_NAME = CACHE_PREFIX + "v26";
+const RELEASE = "v27";
+const CACHE_NAME = CACHE_PREFIX + RELEASE;
+const SCOPE = self.registration.scope;
+const INDEX_URL = new URL("./index.html", SCOPE).href;
 
 const FILES_TO_CACHE = [
   "./",
@@ -11,13 +14,52 @@ const FILES_TO_CACHE = [
 // インストール時にアプリを保存
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => {
+    caches.open(CACHE_NAME).then(async (cache) => {
       const requests = FILES_TO_CACHE.map((path) =>
-        new Request(new URL(path, self.registration.scope), { cache: "reload" })
+        new Request(new URL(path, SCOPE), { cache: "reload" })
       );
-      return cache.addAll(requests);
-    }).then(() => self.skipWaiting())
+      await cache.addAll(requests);
+      const marker = '<meta name="ulvt-release" content="' + RELEASE + '">';
+      for (const url of [SCOPE, INDEX_URL]) {
+        const page = await cache.match(url);
+        if (!page || !(await page.text()).includes(marker)) {
+          throw new Error("ULVTの画面とService Workerの配信版が一致しません。");
+        }
+      }
+    })
   );
+});
+
+function isAppPage(url) {
+  return url.origin === new URL(SCOPE).origin &&
+    (url.origin + url.pathname === SCOPE || url.origin + url.pathname === INDEX_URL);
+}
+
+self.addEventListener("message", (event) => {
+  const type = event.data?.type;
+  const client = event.source;
+  const port = event.ports[0];
+  if (!port || !client || client.type !== "window" ||
+      event.origin !== new URL(SCOPE).origin || !isAppPage(new URL(client.url))) return;
+
+  if (type === "ULVT_GET_VERSION") {
+    port.postMessage({ release: RELEASE });
+  } else if (type === "ULVT_APPROVE_UPDATE") {
+    event.waitUntil((async () => {
+      try {
+        const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+        if (!windows.some((window) => window.id === client.id) ||
+            windows.some((window) => window.id !== client.id && window.url.startsWith(SCOPE))) {
+          port.postMessage({ error: "別のULVT画面を閉じてから更新してください。" });
+          return;
+        }
+        await self.skipWaiting();
+        port.postMessage({ release: RELEASE });
+      } catch {
+        port.postMessage({ error: "Service Workerの切り替えを開始できませんでした。" });
+      }
+    })());
+  }
 });
 
 // 新しいバージョンに更新
@@ -42,10 +84,17 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
 
   if (event.request.mode === "navigate") {
+    const url = new URL(event.request.url);
+    // 承認した画面の再起動では、有効化済みの版をそのまま開く
+    if (isAppPage(url) && url.searchParams.get("ulvt-release") === RELEASE) {
+      event.respondWith(caches.match(INDEX_URL, { cacheName: CACHE_NAME }).then((cached) =>
+        cached || fetch(event.request)
+      ));
+      return;
+    }
     event.respondWith(
       fetch(event.request).catch(() => {
-        const indexUrl = new URL("./index.html", self.registration.scope).href;
-        return caches.match(indexUrl, { cacheName: CACHE_NAME });
+        return caches.match(INDEX_URL, { cacheName: CACHE_NAME });
       })
     );
     return;

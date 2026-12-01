@@ -1901,6 +1901,7 @@ body.ulvt-pseudo-active:has(
 }
 </style>
 <link rel="manifest" href="./manifest.json">
+<meta name="ulvt-release" content="v27">
 <meta name="theme-color" content="#147d70">
 </head>
 
@@ -1963,6 +1964,25 @@ body.ulvt-pseudo-active:has(
     <p class="subtitle">
       上肢視覚フィードバック訓練
     </p>
+
+    <details id="ulvtAppInfo" hidden>
+      <summary>アプリ情報・更新状態</summary>
+      <dl>
+        <dt>画面バージョン</dt>
+        <dd>37-3</dd>
+        <dt>制御中のService Worker／キャッシュのバージョン</dt>
+        <dd id="ulvtAppWorkerVersion">取得不可</dd>
+        <dt>接続状態（ブラウザの判定）</dt>
+        <dd id="ulvtAppConnection">確認中</dd>
+        <dt>Service Workerの登録・制御状態</dt>
+        <dd id="ulvtAppWorkerState">確認中</dd>
+        <dt>更新状態</dt>
+        <dd id="ulvtAppUpdateState" role="status">確認中</dd>
+      </dl>
+      <button type="button" id="ulvtAppCheckUpdate" disabled>配信先の更新を確認</button>
+      <button type="button" id="ulvtAppApplyUpdate" hidden>更新して再起動</button>
+      <p class="note">更新前に作業を保存し、同じ端末の別のULVT画面を閉じてください。v26からの初回移行では、作業終了後にすべての旧画面を閉じると新版が有効になる場合があります。</p>
+    </details>
 
     <h3>運動メニュー</h3>
 
@@ -4115,18 +4135,261 @@ cancelUnlock.addEventListener(
 </script>
 
 <script>
-  if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => {
-      navigator.serviceWorker
-        .register("./sw.js")
-        .then(() => {
-          console.log("オフライン対応の準備ができました");
-        })
-        .catch((error) => {
-          console.error("登録エラー:", error);
-        });
+  let pendingModelWrites = 0;
+  let backupUpdateBlocker = () => "";
+
+  (() => {
+    const panel = document.getElementById("ulvtAppInfo");
+    const connection = document.getElementById("ulvtAppConnection");
+    const workerState = document.getElementById("ulvtAppWorkerState");
+    const updateState = document.getElementById("ulvtAppUpdateState");
+    const check = document.getElementById("ulvtAppCheckUpdate");
+    const apply = document.getElementById("ulvtAppApplyUpdate");
+    const workerVersion = document.getElementById("ulvtAppWorkerVersion");
+    const pageRelease = document.querySelector('meta[name="ulvt-release"]').content;
+    const workers = navigator.serviceWorker;
+    const observedWorkers = new WeakSet();
+    const observedRegistrations = new WeakSet();
+    let registration = null;
+    let registering = Boolean(workers);
+    let checking = false;
+    let failure = "";
+    let checked = false;
+    let controllerRelease = null;
+    let switching = null;
+    let reloading = false;
+
+    const pageUrl = new URL(location.href);
+    if (pageUrl.searchParams.get("ulvt-release") === pageRelease) {
+      pageUrl.searchParams.delete("ulvt-release");
+      history.replaceState(history.state, "", pageUrl.href);
+    }
+
+    const syncMode = () => { panel.hidden = therapistScreen.hidden; };
+    new MutationObserver(syncMode).observe(therapistScreen, {
+      attributes: true,
+      attributeFilter: ["hidden"]
     });
-  }
+    syncMode();
+
+    function render() {
+      connection.textContent = navigator.onLine ? "オンライン" : "オフライン";
+      check.disabled = !registration || !navigator.onLine || registering || checking || Boolean(switching);
+      apply.hidden = !registration?.waiting;
+      apply.disabled = checking || Boolean(switching) || reloading;
+      workerVersion.textContent = controllerRelease
+        ? controllerRelease + (controllerRelease === pageRelease ? "" : "（表示中の画面と版が異なります）")
+        : "取得不可";
+      if (!workers) {
+        workerState.textContent = "この環境ではService Workerを利用できません。";
+        updateState.textContent = "更新状態を取得できません。";
+        return;
+      }
+
+      const registrationText = registration ? "登録済み" : (registering ? "登録確認中" : "未登録または取得不可");
+      workerState.textContent = registrationText +
+        (workers.controller ? "／この画面を制御中" : "／この画面は未制御");
+
+      if (switching || reloading) {
+        updateState.textContent = "新版へ切り替え中…";
+      } else if (checking) {
+        updateState.textContent = "配信先の更新を確認中…";
+      } else if (failure) {
+        updateState.textContent = failure;
+      } else if (registration?.waiting) {
+        updateState.textContent = "新しいService Workerが有効化を待っています。";
+      } else if (registration?.installing) {
+        updateState.textContent = "Service Workerをインストール中です。";
+      } else if (registration?.active?.state === "activating") {
+        updateState.textContent = "Service Workerを有効化中です。";
+      } else if (registering) {
+        updateState.textContent = "Service Workerの登録を確認中です。";
+      } else if (!navigator.onLine) {
+        updateState.textContent = "オフラインのため配信先の更新を確認できません。";
+      } else if (checked) {
+        updateState.textContent = "今回の確認では待機中の更新は見つかりませんでした。";
+      } else {
+        updateState.textContent = "端末内に待機中の更新はありません。配信先の最新版は未確認です。";
+      }
+    }
+
+    function askWorker(worker, type) {
+      return new Promise((resolve, reject) => {
+        const channel = new MessageChannel();
+        const close = () => { clearTimeout(timer); channel.port1.close(); };
+        const timer = setTimeout(() => {
+          close();
+          reject(new Error("Service Workerから応答がありません。"));
+        }, 5000);
+        channel.port1.onmessage = ({ data }) => {
+          close();
+          if (data?.error) reject(new Error(data.error));
+          else if (typeof data?.release === "string" && /^v\d+$/.test(data.release)) resolve(data.release);
+          else reject(new Error("Service Workerのバージョンを確認できません。"));
+        };
+        try {
+          worker.postMessage({ type }, [channel.port2]);
+        } catch (error) {
+          close();
+          reject(error);
+        }
+      });
+    }
+
+    async function readControllerVersion() {
+      const controller = workers.controller;
+      controllerRelease = null;
+      render();
+      if (!controller) return;
+      try {
+        const release = await askWorker(controller, "ULVT_GET_VERSION");
+        if (workers.controller === controller) controllerRelease = release;
+      } catch {
+        // v26など、バージョン照会に応答しないWorkerは取得不可とする
+      }
+      render();
+    }
+
+    function updateBlocker() {
+      if (mediaRecorder || recordingSaving) return "撮影または動画の保存が終わるまで更新できません。";
+      if (unsavedRecording) return "未保存の録画があります。書き出しを確認するまで再起動できません。";
+      if (trainingRunning || trainingSavePending || (trainingStartedAt && !lastSaved)) {
+        return "訓練を終了し、結果を保存してから更新してください。";
+      }
+      if (pendingModelWrites) return "動画の取り込み・編集・保存処理が終わるまで更新できません。";
+      if (restoreInProgress) return "ZIPの復元が終わるまで更新できません。";
+      return backupUpdateBlocker();
+    }
+
+    function endSwitch(message) {
+      if (switching) clearTimeout(switching.timer);
+      switching = null;
+      failure = message;
+      render();
+    }
+
+    function finishSwitch() {
+      if (!switching?.release || workers.controller !== switching.worker || reloading) return;
+      const reason = updateBlocker();
+      if (reason || document.hidden) {
+        endSwitch("新版は有効になりましたが、再起動を延期しました。 " +
+          (reason || "画面が非表示です。") + " 作業を終えてからアプリを開き直してください。");
+        return;
+      }
+      const destination = new URL("./index.html", registration.scope);
+      destination.searchParams.set("ulvt-release", switching.release);
+      reloading = true;
+      clearTimeout(switching.timer);
+      try {
+        location.replace(destination.href);
+      } catch (error) {
+        reloading = false;
+        endSwitch("再起動に失敗しました。 " + error.message);
+      }
+    }
+
+    function observeWorker(worker) {
+      if (!worker || observedWorkers.has(worker)) return;
+      observedWorkers.add(worker);
+      let wasActivated = worker.state === "activated";
+      worker.addEventListener("statechange", () => {
+        if (worker.state === "redundant" &&
+            worker !== workers.controller &&
+            (!registration?.installing || registration.installing === worker) &&
+            !registration?.waiting && !wasActivated) {
+          failure = "Service Workerの準備が完了する前に破棄されました。";
+        }
+        if (worker.state === "activated") {
+          wasActivated = true;
+          failure = "";
+        }
+        render();
+      });
+    }
+
+    function observeRegistration(current) {
+      registration = current || null;
+      if (!registration) return;
+      if (!observedRegistrations.has(registration)) {
+        observedRegistrations.add(registration);
+        current.addEventListener("updatefound", () => {
+          if (registration !== current) return;
+          failure = "";
+          checked = false;
+          observeWorker(current.installing);
+          render();
+        });
+      }
+      observeWorker(registration.installing);
+      observeWorker(registration.waiting);
+      observeWorker(registration.active);
+    }
+
+    window.addEventListener("online", render);
+    window.addEventListener("offline", render);
+    if (workers) {
+      workers.addEventListener("controllerchange", () => {
+        observeWorker(workers.controller);
+        readControllerVersion();
+        finishSwitch();
+      });
+      check.addEventListener("click", async () => {
+        if (!registration || !navigator.onLine || checking || registering || switching) return;
+        checking = true;
+        failure = "";
+        checked = false;
+        render();
+        try {
+          const current = registration;
+          await current.update();
+          observeRegistration(current);
+          checked = true;
+        } catch (error) {
+          failure = "更新状態の確認に失敗しました。 " + (error?.message || "登録状態を読み取れません。");
+        } finally {
+          checking = false;
+          render();
+        }
+      });
+      apply.addEventListener("click", async () => {
+        const waiting = registration?.waiting;
+        if (!waiting || switching || checking || reloading || therapistScreen.hidden) return;
+        const reason = updateBlocker();
+        if (reason) {
+          failure = reason;
+          render();
+          return;
+        }
+        const target = { worker: waiting, release: null, timer: null };
+        switching = target;
+        failure = "";
+        render();
+        try {
+          target.release = await askWorker(waiting, "ULVT_APPROVE_UPDATE");
+          if (switching !== target) return;
+          target.timer = setTimeout(() => {
+            endSwitch("新版の制御を確認できませんでした。作業を保存してから開き直してください。");
+          }, 12000);
+          finishSwitch();
+        } catch (error) {
+          if (switching === target) endSwitch("切り替えできませんでした。 " + error.message);
+        }
+      });
+      window.addEventListener("load", async () => {
+        try {
+          observeRegistration(await workers.register("./sw.js"));
+        } catch (error) {
+          failure = "Service Workerの登録に失敗しました。 " + (error?.message || "登録状態を確認できません。");
+          console.error("登録エラー:", error);
+        } finally {
+          registering = false;
+          readControllerVersion();
+          render();
+        }
+      });
+    }
+    render();
+  })();
 </script>
 
 <script>
@@ -4164,12 +4427,17 @@ cancelUnlock.addEventListener(
   }
 
   function lockVideoWrite(write) {
-    return (...args) => {
+    return async (...args) => {
       const run = () => write(...args);
       // 同じ画面の復元中は、既存の各操作のガードを直ちに実行する
-      return hasDataWriteLock() && !restoreInProgress
-        ? navigator.locks.request(HISTORY_WRITE_LOCK, run)
-        : run();
+      pendingModelWrites++;
+      try {
+        return await (hasDataWriteLock() && !restoreInProgress
+          ? navigator.locks.request(HISTORY_WRITE_LOCK, run)
+          : run());
+      } finally {
+        pendingModelWrites--;
+      }
     };
   }
 
@@ -6365,6 +6633,11 @@ ulvt32SetDefaultCorrection();
   const maxZipBytes = 68 * 1024 * 1024;
   const previewLimit = 50;
   let inspecting = false;
+  backupUpdateBlocker = () => {
+    if (busy || inspecting) return "ZIPの作成・検査が終わるまで更新できません。";
+    if (downloadUrl) return "作成したZIPが画面に残っています。ファイルの保存を確認してからアプリを開き直してください。";
+    return "";
+  };
   let plannedRestore = null;
   let restoreCancelled = false;
   let restoreVideoTransaction = null;
