@@ -303,6 +303,34 @@ button:disabled {
   margin-top: 12px;
 }
 
+#pendingTrainingDialog {
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid #aac8c3;
+  border-radius: 12px;
+  color: #173d38;
+  overflow-wrap: anywhere;
+}
+
+#pendingTrainingDialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+#pendingTrainingDialog button {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+}
+
+#pendingTrainingDialog [data-action="confirm-discard"] {
+  background: #9b3028;
+  color: white;
+}
+
 /* 練習履歴 */
 .history-table-wrap {
   width: 100%;
@@ -2059,7 +2087,7 @@ body.ulvt-pseudo-active:has(
 }
 </style>
 <link rel="manifest" href="./manifest.json">
-<meta name="ulvt-release" content="v31">
+<meta name="ulvt-release" content="v32">
 <meta name="theme-color" content="#147d70">
 </head>
 
@@ -2127,7 +2155,7 @@ body.ulvt-pseudo-active:has(
       <summary>アプリ情報・更新状態</summary>
       <dl>
         <dt>画面バージョン</dt>
-        <dd>42-1</dd>
+        <dd>43-1</dd>
         <dt>制御中のService Worker／キャッシュのバージョン</dt>
         <dd id="ulvtAppWorkerVersion">取得不可</dd>
         <dt>接続状態（ブラウザの判定）</dt>
@@ -2716,6 +2744,22 @@ body.ulvt-pseudo-active:has(
 
   </div>
 </details>
+
+<dialog id="pendingTrainingDialog" aria-labelledby="pendingTrainingTitle">
+  <h3 id="pendingTrainingTitle">前回の練習結果が未保存です</h3>
+  <p id="pendingTrainingSummary"></p>
+  <p id="pendingTrainingStatus" role="status" hidden></p>
+  <div id="pendingTrainingChoices">
+    <button type="button" class="start" data-action="save" autofocus>前回の結果を保存する</button>
+    <button type="button" class="stop" data-action="cancel">キャンセル</button>
+    <button type="button" class="stop" data-action="discard">保存せず破棄する</button>
+  </div>
+  <div id="pendingTrainingConfirm" hidden>
+    <p>この未保存の結果を破棄すると元に戻せません。</p>
+    <button type="button" class="stop" data-action="cancel">キャンセル</button>
+    <button type="button" data-action="confirm-discard">未保存の結果を破棄する</button>
+  </div>
+</dialog>
 
 <!-- 第18回：動画インポート機能 -->
 <div class="model-import-section">
@@ -3588,9 +3632,24 @@ updateModelTransform();
       lastSaved;
   }
 
+  function hasUnsavedTrainingResult() {
+    return trainingStartedAt !== null && trainingEndedAt !== null &&
+      !trainingRunning && !lastSaved;
+  }
+
   // 練習開始
   function startTraining() {
-    if (trainingRunning || trainingSavePending || restoreInProgress) return;
+    if (trainingRunning || trainingSavePending || restoreInProgress) return false;
+
+    if (hasUnsavedTrainingResult()) {
+      trainingStatus.textContent =
+        "前回の練習結果が未保存です。「練習結果を保存」を押してから開始してください。";
+      if (!patientScreen.hidden) {
+        patientStatus.textContent =
+          "前回の練習結果が未保存のため開始できません。療法士にお知らせください。";
+      }
+      return false;
+    }
 
     clearInterval(timerInterval);
 
@@ -3613,6 +3672,7 @@ updateModelTransform();
       "練習中です";
 
     timerInterval = setInterval(updateTimer, 250);
+    return true;
   }
 
   // 練習終了
@@ -3704,10 +3764,8 @@ updateModelTransform();
 
   // 練習結果を保存
   async function saveTraining() {
-    if (trainingRunning || trainingSavePending || restoreInProgress ||
-        trainingStartedAt === null ||
-        lastSaved) {
-      return;
+    if (trainingSavePending || restoreInProgress || !hasUnsavedTrainingResult()) {
+      return false;
     }
 
     const record = {
@@ -3723,7 +3781,9 @@ updateModelTransform();
     updatePatientDisplay();
     try {
       const appendHistory = () => {
-        const history = getHistory();
+        const rawHistory = localStorage.getItem(STORAGE_KEY);
+        const history = rawHistory === null ? [] : JSON.parse(rawHistory);
+        if (!Array.isArray(history)) throw new Error("保存済みの練習履歴を読み取れません。");
         history.push(record);
         localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
       };
@@ -3742,13 +3802,15 @@ updateModelTransform();
     } catch (error) {
       console.error(error);
 
-      trainingStatus.textContent =
-        "保存に失敗しました。保存領域を確認してください。";
+      trainingStatus.textContent = lastSaved
+        ? "練習結果は保存されましたが、履歴を表示できませんでした。"
+        : "保存に失敗しました。保存領域を確認してください。";
     } finally {
       trainingSavePending = false;
       updateTrainingButtons();
       updatePatientDisplay();
     }
+    return lastSaved;
   }
 
   // CSV出力用の文字列を整える
@@ -3812,9 +3874,102 @@ updateModelTransform();
   }
 
   // ボタンと機能を接続
-  startTrainingButton.addEventListener(
-    "click", startTraining
-  );
+  // 療法士用の開始操作からだけ未保存結果の確認を開く
+  const pendingTrainingDialog = document.getElementById("pendingTrainingDialog");
+  const pendingTrainingSummary = document.getElementById("pendingTrainingSummary");
+  const pendingTrainingStatus = document.getElementById("pendingTrainingStatus");
+  const pendingTrainingChoices = document.getElementById("pendingTrainingChoices");
+  const pendingTrainingConfirm = document.getElementById("pendingTrainingConfirm");
+  let pendingTrainingEnd = null;
+
+  function requestTherapistTrainingStart() {
+    if (trainingRunning || trainingSavePending || restoreInProgress ||
+        !patientScreen.hidden || pendingTrainingDialog.open) return;
+    if (!hasUnsavedTrainingResult() || typeof pendingTrainingDialog.showModal !== "function") {
+      startTraining();
+      return;
+    }
+
+    pendingTrainingEnd = trainingEndedAt;
+    pendingTrainingSummary.textContent =
+      "種目：" + trainingExercise + " ／ 時間：" + formatTime(elapsedMilliseconds) +
+      " ／ 回数：" + exerciseCount + "回";
+    pendingTrainingStatus.hidden = true;
+    pendingTrainingChoices.hidden = false;
+    pendingTrainingConfirm.hidden = true;
+    pendingTrainingDialog.showModal();
+    pendingTrainingChoices.querySelector('[data-action="save"]').focus();
+  }
+
+  pendingTrainingDialog.addEventListener("cancel", (event) => {
+    if (trainingSavePending) event.preventDefault();
+  });
+
+  pendingTrainingDialog.addEventListener("close", () => {
+    if (pendingTrainingDialog.open) return;
+    pendingTrainingEnd = null;
+    if (patientScreen.hidden) startTrainingButton.focus();
+  });
+
+  pendingTrainingDialog.addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-action]");
+    if (!button || !pendingTrainingDialog.open || trainingSavePending ||
+        button.closest("[hidden]")) return;
+    const action = button.dataset.action;
+    if (action === "cancel") {
+      pendingTrainingDialog.close();
+      return;
+    }
+    if (!patientScreen.hidden || restoreInProgress ||
+        !hasUnsavedTrainingResult() || pendingTrainingEnd !== trainingEndedAt) {
+      pendingTrainingDialog.close();
+      return;
+    }
+
+    if (action === "discard") {
+      pendingTrainingStatus.hidden = true;
+      pendingTrainingChoices.hidden = true;
+      pendingTrainingConfirm.hidden = false;
+      pendingTrainingConfirm.querySelector('[data-action="cancel"]').focus();
+      return;
+    }
+
+    if (action === "confirm-discard") {
+      trainingStartedAt = null;
+      trainingEndedAt = null;
+      trainingExercise = null;
+      trainingStartTime = 0;
+      elapsedMilliseconds = 0;
+      exerciseCount = 0;
+      updateTimer();
+      updateCount();
+      updateTrainingButtons();
+      updatePatientDisplay();
+      trainingStatus.textContent =
+        "未保存の練習結果を破棄しました。次の練習を開始できます。";
+      pendingTrainingDialog.close();
+      return;
+    }
+
+    if (action === "save") {
+      const buttons = pendingTrainingDialog.querySelectorAll("button");
+      buttons.forEach((item) => { item.disabled = true; });
+      pendingTrainingStatus.textContent = "練習結果を保存中です。";
+      pendingTrainingStatus.hidden = false;
+      const saved = await saveTraining();
+      buttons.forEach((item) => { item.disabled = false; });
+      if (!pendingTrainingDialog.open) return;
+      if (saved && lastSaved) {
+        pendingTrainingDialog.close();
+      } else {
+        pendingTrainingStatus.textContent =
+          "保存に失敗しました。結果を保持しています。もう一度お試しください。";
+        button.focus();
+      }
+    }
+  });
+
+  startTrainingButton.addEventListener("click", requestTherapistTrainingStart);
 
   stopTrainingButton.addEventListener(
     "click", stopTraining
@@ -3973,8 +4128,7 @@ therapistModeButton.classList.remove("active-mode");
 
   // 患者さん用ボタンを既存の機能と接続
   patientStart.addEventListener("click", () => {
-    if (trainingRunning || trainingSavePending || restoreInProgress) return;
-    startTraining();
+    if (!startTraining()) return;
     lastCountTap = 0;
     updatePatientDisplay();
 
