@@ -1200,6 +1200,70 @@ body {
   object-fit: contain;
 }
 
+/* 療法士用の通常撮影画面。狭い画面と疑似全画面では元の上下配置を使う */
+.ulvt-therapist-capture-controls {
+  min-width: 0;
+}
+
+#ulvtRecordingTimerPanel {
+  box-sizing: border-box;
+}
+
+@media screen and (min-width: 900px) and (orientation: landscape) {
+  body:not(.ulvt-pseudo-active) .ulvt-therapist-capture-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 36%);
+    gap: 16px;
+    align-items: start;
+  }
+
+  body:not(.ulvt-pseudo-active) .ulvt-therapist-capture-layout > .ulvt-live-camera {
+    height: clamp(240px, 54vh, 540px);
+    height: clamp(240px, 54dvh, 540px);
+  }
+
+  .ulvt-therapist-capture-controls {
+    overflow-wrap: anywhere;
+  }
+
+  .ulvt-therapist-capture-controls #therapistCaptureControls .ulvt-capture-group + .ulvt-capture-group {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+
+  .ulvt-therapist-capture-controls .ulvt-capture-group + .ulvt-capture-group .ulvt-capture-title,
+  .ulvt-therapist-capture-controls #recordingStatus {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+
+  .ulvt-therapist-capture-controls #ulvtRecordingTimerPanel {
+    min-height: 56px;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    margin: 0;
+    padding: 6px;
+  }
+
+  body:not(.ulvt-pseudo-active) #therapistCaptureControls {
+    padding-block: 8px;
+  }
+
+  body:not(.ulvt-pseudo-active) #therapistCaptureControls .ulvt-capture-group + .ulvt-capture-group {
+    row-gap: 4px;
+    margin-top: 4px;
+    padding-top: 4px;
+  }
+
+  body:not(.ulvt-pseudo-active) #ulvtRecordingTimerPanel {
+    line-height: 1.15;
+  }
+}
+
 /* 横向き画面でアプリ領域を広く使う */
 @media screen and (min-width: 700px)
        and (orientation: landscape) {
@@ -1901,7 +1965,7 @@ body.ulvt-pseudo-active:has(
 }
 </style>
 <link rel="manifest" href="./manifest.json">
-<meta name="ulvt-release" content="v27">
+<meta name="ulvt-release" content="v28">
 <meta name="theme-color" content="#147d70">
 </head>
 
@@ -1969,7 +2033,7 @@ body.ulvt-pseudo-active:has(
       <summary>アプリ情報・更新状態</summary>
       <dl>
         <dt>画面バージョン</dt>
-        <dd>37-3</dd>
+        <dd>38-1</dd>
         <dt>制御中のService Worker／キャッシュのバージョン</dt>
         <dd id="ulvtAppWorkerVersion">取得不可</dd>
         <dt>接続状態（ブラウザの判定）</dt>
@@ -1993,6 +2057,7 @@ body.ulvt-pseudo-active:has(
       <option>前方リーチ</option>
     </select>
 
+<div class="ulvt-therapist-capture-layout">
 <div class="camera ulvt-live-camera">
   <video
     id="cameraVideo"
@@ -2002,6 +2067,7 @@ body.ulvt-pseudo-active:has(
   </video>
 </div>
 
+<div class="ulvt-therapist-capture-controls">
 <!-- =====================================
      第27回：療法士用 撮影操作パネル
      ===================================== -->
@@ -2177,6 +2243,8 @@ body.ulvt-pseudo-active:has(
 
 </details>
 <!-- 第30回：撮影設定ここまで -->
+</div>
+</div>
 
 
     <div class="records">
