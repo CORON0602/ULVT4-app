@@ -1294,6 +1294,38 @@ body {
   }
 }
 
+/* 療法士用の重ね合わせ映像と練習記録 */
+.ulvt-overlay-training > .ulvt-training-records {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ulvt-training-records .buttons,
+.ulvt-training-records .count-controls {
+  flex-wrap: wrap;
+}
+
+.ulvt-training-records button {
+  min-height: 48px;
+  max-width: 100%;
+}
+
+@media (min-width: 900px) and (orientation: landscape) {
+  .ulvt-overlay-training {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+    gap: 16px;
+    align-items: start;
+    margin-bottom: 20px;
+  }
+
+  .ulvt-overlay-training > .overlay-container,
+  .ulvt-training-records .record-actions {
+    margin-bottom: 0;
+  }
+}
+
+
 /* 横向き画面でアプリ領域を広く使う */
 @media screen and (min-width: 700px)
        and (orientation: landscape) {
@@ -1995,7 +2027,7 @@ body.ulvt-pseudo-active:has(
 }
 </style>
 <link rel="manifest" href="./manifest.json">
-<meta name="ulvt-release" content="v29">
+<meta name="ulvt-release" content="v30">
 <meta name="theme-color" content="#147d70">
 </head>
 
@@ -2063,7 +2095,7 @@ body.ulvt-pseudo-active:has(
       <summary>アプリ情報・更新状態</summary>
       <dl>
         <dt>画面バージョン</dt>
-        <dd>39-1</dd>
+        <dd>40-1</dd>
         <dt>制御中のService Worker／キャッシュのバージョン</dt>
         <dd id="ulvtAppWorkerVersion">取得不可</dd>
         <dt>接続状態（ブラウザの判定）</dt>
@@ -2277,62 +2309,14 @@ body.ulvt-pseudo-active:has(
 </div>
 
 
-    <div class="records">
-
-      <div class="record">
-        練習時間
-        <strong id="timer">00:00</strong>
-      </div>
-
-      <div class="record">
-        運動回数
-        <strong id="count">0回</strong>
-      </div>
-
-    </div>
-
-
-<div class="buttons">
-  <button id="startTraining" class="start">
-    練習開始
-  </button>
-
-  <button id="stopTraining" class="stop">
-    練習終了
-  </button>
-</div>
-
-<div class="count-controls">
-
-  <button id="addCount" class="start">
-    ＋ 1回
-  </button>
-
-  <button id="subtractCount" class="stop">
-    － 1回
-  </button>
-
-</div>
-
-<p id="trainingStatus" role="status">
-  練習待機中
-</p>
-
-<h3>練習結果の保存</h3>
+<h3>練習履歴</h3>
 
 <div class="record-actions">
-
-  <button id="saveTraining" class="start">
-    練習結果を保存
-  </button>
-
   <button id="exportCSV" class="stop">
     CSV出力
   </button>
 
 </div>
-
-<h3>練習履歴</h3>
 
 <div class="history-table-wrap">
   <table class="history-table">
@@ -2550,6 +2534,7 @@ body.ulvt-pseudo-active:has(
   ページを再読み込みすると消去されます。
 </p>
 
+<div class="ulvt-overlay-training">
 <div class="overlay-container">
 
   <!-- リアルタイムのカメラ映像 -->
@@ -2568,6 +2553,57 @@ body.ulvt-pseudo-active:has(
     loop>
   </video>
 
+</div>
+
+<section class="ulvt-training-records" aria-label="練習記録の操作">
+    <div class="records">
+
+      <div class="record">
+        練習時間
+        <strong id="timer">00:00</strong>
+      </div>
+
+      <div class="record">
+        運動回数
+        <strong id="count">0回</strong>
+      </div>
+
+    </div>
+
+
+<div class="buttons">
+  <button id="startTraining" class="start">
+    練習開始
+  </button>
+
+  <button id="stopTraining" class="stop">
+    練習終了
+  </button>
+</div>
+
+<div class="count-controls">
+
+  <button id="addCount" class="start">
+    ＋ 1回
+  </button>
+
+  <button id="subtractCount" class="stop">
+    － 1回
+  </button>
+
+</div>
+
+<p id="trainingStatus" role="status">
+  練習待機中
+</p>
+
+<div class="record-actions">
+
+  <button id="saveTraining" class="start">
+    練習結果を保存
+  </button>
+</div>
+</section>
 </div>
 
 <div class="opacity-control">

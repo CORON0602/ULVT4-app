@@ -1,6 +1,6 @@
 // 同じ配信元にある別アプリのキャッシュと区別する
 const CACHE_PREFIX = "ulvt-cache:" + self.registration.scope + ":";
-const RELEASE = "v29";
+const RELEASE = "v30";
 const CACHE_NAME = CACHE_PREFIX + RELEASE;
 const SCOPE = self.registration.scope;
 const INDEX_URL = new URL("./index.html", SCOPE).href;
