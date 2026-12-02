@@ -193,9 +193,35 @@ button:disabled {
   margin-bottom: 10px;
 }
 
+.ulvt-frequent-adjustments {
+  display: grid;
+  gap: 10px 16px;
+}
+
+.ulvt-frequent-adjustments label {
+  margin-bottom: 4px;
+}
+
+.ulvt-opacity-input {
+  display: flex;
+  align-items: center;
+}
+
 #opacitySlider {
-  width: 80%;
+  flex: 1;
+  min-width: 0;
   accent-color: #147d70;
+}
+
+.ulvt-frequent-adjustments select {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+@media (min-width: 900px) and (orientation: landscape) {
+  .ulvt-frequent-adjustments {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
 }
 
 #opacityValue {
@@ -208,6 +234,18 @@ button:disabled {
   font-size: 14px;
   margin-top: 10px;
 }
+
+.ulvt-adjust-details > summary {
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 12px;
+  line-height: 24px;
+  background: #eef5f3;
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: bold;
+}
+
 
 /* モデル動画の調整パネル */
 .adjust-panel {
@@ -231,12 +269,6 @@ button:disabled {
   width: 100%;
   accent-color: #147d70;
   cursor: pointer;
-}
-
-/* 再生速度の選択 */
-.adjust-panel select {
-  width: 100%;
-  margin: 5px 0 10px;
 }
 
 /* リセットボタン */
@@ -2027,7 +2059,7 @@ body.ulvt-pseudo-active:has(
 }
 </style>
 <link rel="manifest" href="./manifest.json">
-<meta name="ulvt-release" content="v30">
+<meta name="ulvt-release" content="v31">
 <meta name="theme-color" content="#147d70">
 </head>
 
@@ -2095,7 +2127,7 @@ body.ulvt-pseudo-active:has(
       <summary>アプリ情報・更新状態</summary>
       <dl>
         <dt>画面バージョン</dt>
-        <dd>40-1</dd>
+        <dd>42-1</dd>
         <dt>制御中のService Worker／キャッシュのバージョン</dt>
         <dd id="ulvtAppWorkerVersion">取得不可</dd>
         <dt>接続状態（ブラウザの判定）</dt>
@@ -2606,83 +2638,84 @@ body.ulvt-pseudo-active:has(
 </section>
 </div>
 
-<div class="opacity-control">
+<section class="opacity-control ulvt-frequent-adjustments" aria-label="頻用する映像調整">
+  <div>
+    <label for="opacitySlider">
+      モデル動画の不透明度
+    </label>
+    <div class="ulvt-opacity-input">
+      <input
+        type="range"
+        id="opacitySlider"
+        min="0"
+        max="100"
+        value="50"
+        step="5">
+      <span id="opacityValue">50%</span>
+    </div>
+  </div>
+  <div>
+    <label for="speedControl">
+      再生速度
+    </label>
+    <select id="speedControl">
+      <option value="0.5">0.5倍</option>
+      <option value="0.75">0.75倍</option>
+      <option value="1" selected>1.0倍</option>
+      <option value="1.5">1.5倍</option>
+    </select>
+  </div>
+</section>
 
-  <label for="opacitySlider">
-    モデル動画の不透明度
-  </label>
+<details class="ulvt-adjust-details">
+  <summary>詳細調整（位置・倍率）</summary>
+  <div class="adjust-panel">
 
-  <input
-    type="range"
-    id="opacitySlider"
-    min="0"
-    max="100"
-    value="50"
-    step="5">
+    <label for="positionX">
+      左右位置：
+      <span id="positionXValue">0px</span>
+    </label>
 
-  <span id="opacityValue">50%</span>
+    <input
+      type="range"
+      id="positionX"
+      min="-150"
+      max="150"
+      value="0"
+      step="5">
 
-</div>
+    <label for="positionY">
+      上下位置：
+      <span id="positionYValue">0px</span>
+    </label>
 
-<h3>モデル動画の詳細調整</h3>
+    <input
+      type="range"
+      id="positionY"
+      min="-150"
+      max="150"
+      value="0"
+      step="5">
 
-<div class="adjust-panel">
+    <label for="scaleControl">
+      拡大・縮小：
+      <span id="scaleValue">100%</span>
+    </label>
 
-  <label for="speedControl">
-    再生速度
-  </label>
+    <input
+      type="range"
+      id="scaleControl"
+      min="50"
+      max="200"
+      value="100"
+      step="5">
 
-  <select id="speedControl">
-    <option value="0.5">0.5倍</option>
-    <option value="0.75">0.75倍</option>
-    <option value="1" selected>1.0倍</option>
-    <option value="1.5">1.5倍</option>
-  </select>
+    <button id="resetAdjust" class="stop">
+      調整をリセット
+    </button>
 
-  <label for="positionX">
-    左右位置：
-    <span id="positionXValue">0px</span>
-  </label>
-
-  <input
-    type="range"
-    id="positionX"
-    min="-150"
-    max="150"
-    value="0"
-    step="5">
-
-  <label for="positionY">
-    上下位置：
-    <span id="positionYValue">0px</span>
-  </label>
-
-  <input
-    type="range"
-    id="positionY"
-    min="-150"
-    max="150"
-    value="0"
-    step="5">
-
-  <label for="scaleControl">
-    拡大・縮小：
-    <span id="scaleValue">100%</span>
-  </label>
-
-  <input
-    type="range"
-    id="scaleControl"
-    min="50"
-    max="200"
-    value="100"
-    step="5">
-
-  <button id="resetAdjust" class="stop">
-    調整をリセット
-  </button>
-
-</div>
+  </div>
+</details>
 
 <!-- 第18回：動画インポート機能 -->
 <div class="model-import-section">
