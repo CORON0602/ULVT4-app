@@ -1264,6 +1264,36 @@ body {
   }
 }
 
+/* 動画一覧の直後に重ね合わせの準備状態と操作を表示 */
+.ulvt-overlay-preparation {
+  display: grid;
+  gap: 8px 16px;
+  align-items: start;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: #eef5f3;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+.ulvt-overlay-preparation p {
+  margin: 0;
+}
+
+.ulvt-overlay-preparation .buttons {
+  flex-wrap: wrap;
+}
+
+.ulvt-overlay-preparation button {
+  min-height: 48px;
+}
+
+@media (min-width: 900px) and (orientation: landscape) {
+  .ulvt-overlay-preparation {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
 /* 横向き画面でアプリ領域を広く使う */
 @media screen and (min-width: 700px)
        and (orientation: landscape) {
@@ -1965,7 +1995,7 @@ body.ulvt-pseudo-active:has(
 }
 </style>
 <link rel="manifest" href="./manifest.json">
-<meta name="ulvt-release" content="v28">
+<meta name="ulvt-release" content="v29">
 <meta name="theme-color" content="#147d70">
 </head>
 
@@ -2033,7 +2063,7 @@ body.ulvt-pseudo-active:has(
       <summary>アプリ情報・更新状態</summary>
       <dl>
         <dt>画面バージョン</dt>
-        <dd>38-1</dd>
+        <dd>39-1</dd>
         <dt>制御中のService Worker／キャッシュのバージョン</dt>
         <dd id="ulvtAppWorkerVersion">取得不可</dd>
         <dt>接続状態（ブラウザの判定）</dt>
@@ -2484,28 +2514,29 @@ body.ulvt-pseudo-active:has(
 </section>
 
 <div id="savedModelList">
-    保存動画を確認しています...
-  </div>
-
-  <p id="modelLoadStatus" role="status"></p>
-<!-- 第18回：動画インポート機能 -->
-<div class="model-import-section">
-
-  <h3>モデル動画をインポート</h3>
-
-  <p>
-    保存した動画ファイルを選択してください。
-  </p>
-
-  <input
-    type="file"
-    id="importModelFile"
-    accept="video/*,.webm,.mp4,.mov,.m4v,.ogv"
-  >
-
-  <p id="modelImportStatus" role="status"></p>
-
+  保存動画を確認しています...
 </div>
+<p id="modelLoadStatus" role="status"></p>
+</div>
+
+<h3>重ね合わせトレーニング</h3>
+<div class="ulvt-overlay-preparation">
+  <div role="status">
+    <p id="overlayModelSelection">モデル動画未選択</p>
+    <p id="overlayCameraReadiness">カメラ未起動</p>
+    <p id="overlayReadiness">動画を読み込み、カメラを開始してください。</p>
+  </div>
+  <div>
+    <div class="buttons camera-buttons">
+      <button id="startOverlay" class="start">
+        重ね合わせ開始
+      </button>
+      <button id="stopOverlay" class="stop">
+        重ね合わせ停止
+      </button>
+    </div>
+    <p id="overlayStatus" role="status">重ね合わせ待機中</p>
+  </div>
 </div>
 
 <div class="buttons">
@@ -2518,8 +2549,6 @@ body.ulvt-pseudo-active:has(
   ※ モデル動画は一時的に保持されます。
   ページを再読み込みすると消去されます。
 </p>
-
-<h3>重ね合わせトレーニング</h3>
 
 <div class="overlay-container">
 
@@ -2558,22 +2587,6 @@ body.ulvt-pseudo-active:has(
   <span id="opacityValue">50%</span>
 
 </div>
-
-<div class="buttons camera-buttons">
-
-  <button id="startOverlay" class="start">
-    重ね合わせ開始
-  </button>
-
-  <button id="stopOverlay" class="stop">
-    重ね合わせ停止
-  </button>
-
-</div>
-
-<p id="overlayStatus" role="status">
-  トレーニング待機中
-</p>
 
 <h3>モデル動画の詳細調整</h3>
 
@@ -2632,6 +2645,25 @@ body.ulvt-pseudo-active:has(
   <button id="resetAdjust" class="stop">
     調整をリセット
   </button>
+
+</div>
+
+<!-- 第18回：動画インポート機能 -->
+<div class="model-import-section">
+
+  <h3>モデル動画をインポート</h3>
+
+  <p>
+    保存した動画ファイルを選択してください。
+  </p>
+
+  <input
+    type="file"
+    id="importModelFile"
+    accept="video/*,.webm,.mp4,.mov,.m4v,.ogv"
+  >
+
+  <p id="modelImportStatus" role="status"></p>
 
 </div>
 
@@ -2755,6 +2787,7 @@ body.ulvt-pseudo-active:has(
       statusText.textContent = "カメラを起動しています...";
 
       startButton.disabled = true;
+      updateOverlayPreparation();
 
       const selectedCamera =
   document.getElementById(
@@ -2772,6 +2805,9 @@ body.ulvt-pseudo-active:has(
        });
 
       cameraStream = stream;
+      for (const track of stream.getVideoTracks()) {
+        track.addEventListener("ended", updateOverlayPreparation);
+      }
       video.srcObject = stream;
 
       await video.play();
@@ -2793,6 +2829,7 @@ body.ulvt-pseudo-active:has(
 
     } finally {
       startButton.disabled = false;
+      updateOverlayPreparation();
     }
   }
 
@@ -2807,6 +2844,7 @@ body.ulvt-pseudo-active:has(
     video.srcObject = null;
 
     statusText.textContent = "カメラは停止しています";
+    updateOverlayPreparation();
   }
 
   startButton.addEventListener("click", startCamera);
@@ -3045,6 +3083,54 @@ body.ulvt-pseudo-active:has(
     document.getElementById("overlayStatus");
 
   let overlayRunning = false;
+  let namedOverlayModel = null;
+  let rejectedOverlaySource;
+
+  const overlayModelSelection = document.getElementById("overlayModelSelection");
+  const overlayCameraReadiness = document.getElementById("overlayCameraReadiness");
+  const overlayReadiness = document.getElementById("overlayReadiness");
+
+  function updateOverlayPreparation() {
+    const cameraReady = Boolean(cameraStream?.active) && !startButton.disabled;
+    const selectionRejected = rejectedOverlaySource === recordedUrl;
+    const modelError = Boolean(recordedUrl && recordedVideo.error);
+    const modelReady = Boolean(recordedUrl &&
+      recordedVideo.currentSrc === recordedUrl &&
+      recordedVideo.readyState >= HTMLMediaElement.HAVE_METADATA && !modelError);
+
+    if (recordedUrl) {
+      const name = namedOverlayModel?.url === recordedUrl
+        ? namedOverlayModel.name : "撮影したモデル動画";
+      const state = modelError ? "読み込み失敗" : (modelReady ? "読み込み済み" : "読み込み中");
+      overlayModelSelection.textContent = "選択中のモデル動画：" + name + "（" + state + "）";
+    } else {
+      overlayModelSelection.textContent = "モデル動画未選択";
+    }
+
+    overlayCameraReadiness.textContent = cameraReady ? "カメラ準備完了" :
+      (startButton.disabled ? "カメラ起動中" : "カメラ未起動");
+
+    if (selectionRejected) {
+      overlayReadiness.textContent = recordedUrl
+        ? "選んだ動画は読み込めませんでした。選択中の動画は変更されていません。"
+        : "選んだ動画は読み込めませんでした。別の動画を選んでください。";
+    } else if (modelError) {
+      overlayReadiness.textContent = "動画を読み込めませんでした。別の動画を選んでください。";
+    } else if (!recordedUrl) {
+      overlayReadiness.textContent = cameraReady ? "モデル動画を読み込んでください。" :
+        "動画を読み込み、カメラを開始してください。";
+    } else if (!modelReady) {
+      overlayReadiness.textContent = "動画の読み込みを待っています。";
+    } else {
+      overlayReadiness.textContent = cameraReady ? "重ね合わせの開始条件を満たしています。" :
+        "重ね合わせを始めるにはカメラを開始してください。";
+    }
+  }
+
+  for (const eventName of ["loadstart", "loadedmetadata", "error", "emptied"]) {
+    recordedVideo.addEventListener(eventName, updateOverlayPreparation);
+  }
+  updateOverlayPreparation();
 
   // 初期状態
   stopOverlayButton.disabled = true;
@@ -3080,7 +3166,7 @@ body.ulvt-pseudo-active:has(
     if (!recordedUrl) {
 
       overlayStatus.textContent =
-        "先にモデル動画を撮影してください。";
+        "先にモデル動画を読み込むか、撮影してください。";
 
       return;
     }
@@ -5604,9 +5690,19 @@ const updateModelVideoCategory = lockVideoWrite(async (id, category) => {
       "modelLoadStatus"
     );
 
-    if (!(video.blob instanceof Blob)) {
+    let nextUrl;
+    try {
+      if (video.blob instanceof Blob && video.blob.size > 0) {
+        nextUrl = URL.createObjectURL(video.blob);
+      }
+    } catch (error) {
+      console.error(error);
+    }
+    if (!nextUrl) {
+      rejectedOverlaySource = recordedUrl;
       status.textContent =
         "動画データを読み込めませんでした。";
+      updateOverlayPreparation();
       return;
     }
 
@@ -5625,14 +5721,15 @@ const updateModelVideoCategory = lockVideoWrite(async (id, category) => {
     }
 
     // 保存動画を再生用URLに変換
-    recordedUrl = URL.createObjectURL(video.blob);
+    recordedUrl = nextUrl;
+    namedOverlayModel = { url: nextUrl, name: video.name || "モデル動画 ID：" + video.id };
+    rejectedOverlaySource = undefined;
 
     recordedVideo.src = recordedUrl;
     recordedVideo.load();
 
-    status.textContent =
-      "モデル動画 ID：" + video.id +
-      " を読み込みました。重ね合わせ訓練に使用できます。";
+    status.textContent = "";
+    updateOverlayPreparation();
   }
 
   // 一覧更新ボタン
