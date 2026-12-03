@@ -331,6 +331,14 @@ button:disabled {
   color: white;
 }
 
+#therapistScreen[hidden] {
+  display: none !important;
+}
+
+#unsavedRecordingRecovery button {
+  min-height: 48px;
+}
+
 /* 練習履歴 */
 .history-table-wrap {
   width: 100%;
@@ -2087,7 +2095,7 @@ body.ulvt-pseudo-active:has(
 }
 </style>
 <link rel="manifest" href="./manifest.json">
-<meta name="ulvt-release" content="v32">
+<meta name="ulvt-release" content="v33">
 <meta name="theme-color" content="#147d70">
 </head>
 
@@ -2144,7 +2152,7 @@ body.ulvt-pseudo-active:has(
   <p id="unlockMessage" role="status"></p>
 
 </div>
-<div id="therapistScreen"></div>
+<div id="therapistScreen">
 
     <h1>ULVT</h1>
     <p class="subtitle">
@@ -2155,7 +2163,7 @@ body.ulvt-pseudo-active:has(
       <summary>アプリ情報・更新状態</summary>
       <dl>
         <dt>画面バージョン</dt>
-        <dd>43-1</dd>
+        <dd>44-1</dd>
         <dt>制御中のService Worker／キャッシュのバージョン</dt>
         <dd id="ulvtAppWorkerVersion">取得不可</dd>
         <dt>接続状態（ブラウザの判定）</dt>
@@ -2396,9 +2404,14 @@ body.ulvt-pseudo-active:has(
 
 <h3>撮影したモデル動画</h3>
 
-<button id="exportUnsavedRecording" type="button" hidden>
-  保存できなかった動画を書き出す
-</button>
+<div id="unsavedRecordingRecovery" hidden>
+  <p id="unsavedRecordingStatus" role="status"></p>
+  <div class="buttons camera-buttons">
+    <button id="retryUnsavedRecording" type="button" class="start">動画の保存を再試行</button>
+    <button id="exportUnsavedRecording" type="button">保存できなかった動画を書き出す</button>
+    <button id="discardUnsavedRecording" type="button" class="stop">未保存の動画を破棄</button>
+  </div>
+</div>
 
 <div class="camera">
   <video
@@ -2986,6 +2999,11 @@ body.ulvt-pseudo-active:has(
   const exportUnsavedRecordingButton =
     document.getElementById("exportUnsavedRecording");
 
+  const unsavedRecordingRecovery = document.getElementById("unsavedRecordingRecovery");
+  const unsavedRecordingStatus = document.getElementById("unsavedRecordingStatus");
+  const retryUnsavedRecordingButton = document.getElementById("retryUnsavedRecording");
+  const discardUnsavedRecordingButton = document.getElementById("discardUnsavedRecording");
+
   let mediaRecorder = null;
   let recordingSaving = false;
   let restoreInProgress = false;
@@ -3002,18 +3020,79 @@ body.ulvt-pseudo-active:has(
     updateULVTCaptureButtons();
   }
 
-  exportUnsavedRecordingButton.addEventListener("click", () => {
+  function warnBeforeLosingRecording(event) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+
+  function updateUnsavedRecordingRecovery() {
+    unsavedRecordingRecovery.hidden = !unsavedRecording;
     if (unsavedRecording) {
-      exportSavedModelVideo({
-        blob: unsavedRecording,
-        name: "未保存の録画"
-      });
+      window.addEventListener("beforeunload", warnBeforeLosingRecording);
+    } else {
+      window.removeEventListener("beforeunload", warnBeforeLosingRecording);
     }
+    const blocked = recordingSaving || restoreInProgress;
+    retryUnsavedRecordingButton.disabled = blocked;
+    exportUnsavedRecordingButton.disabled = blocked;
+    discardUnsavedRecordingButton.disabled = blocked;
+  }
+
+  function canResolveUnsavedRecording() {
+    return Boolean(unsavedRecording) && !mediaRecorder && !recordingSaving &&
+      !restoreInProgress && !therapistScreen.hidden;
+  }
+
+  retryUnsavedRecordingButton.addEventListener("click", async () => {
+    if (!canResolveUnsavedRecording()) return;
+    const blob = unsavedRecording;
+    showRecordingSaving();
+    unsavedRecordingStatus.textContent = "未保存の動画を保存しています。";
+    try {
+      const id = await saveModelVideo(blob);
+      unsavedRecording = null;
+      recordingStatus.textContent = "モデル動画を保存しました（ID: " + id + "）。";
+    } catch (error) {
+      console.error("モデル動画の再保存エラー:", error);
+      recordingStatus.textContent = "動画の保存に失敗しました。";
+      unsavedRecordingStatus.textContent =
+        "動画を保持しています。保存を再試行するか、ファイルに書き出してください。";
+    } finally {
+      recordingSaving = false;
+      startRecButton.disabled = Boolean(unsavedRecording);
+      updateULVTCaptureButtons();
+      ulvt29UpdateDisplay();
+    }
+    if (!unsavedRecording) {
+      displaySavedModelVideos();
+      updateModelStorageInfo();
+    }
+  });
+
+  exportUnsavedRecordingButton.addEventListener("click", () => {
+    if (!canResolveUnsavedRecording()) return;
+    exportSavedModelVideo({ blob: unsavedRecording, name: "未保存の録画" });
+    unsavedRecordingStatus.textContent =
+      "書き出したファイルが再生できることを確認してください。動画はまだ保持しています。";
+  });
+
+  discardUnsavedRecordingButton.addEventListener("click", () => {
+    if (!canResolveUnsavedRecording() ||
+        !confirm("未保存の動画を破棄しますか？必要な場合は先に書き出し、再生を確認してください。")) return;
+    unsavedRecording = null;
+    startRecButton.disabled = false;
+    recordingStatus.textContent = "未保存の動画を破棄しました。次の撮影を開始できます。";
+    updateULVTCaptureButtons();
   });
 
   // 撮影開始
   function startRecording() {
-    if (restoreInProgress) return;
+    if (restoreInProgress || recordingSaving || therapistScreen.hidden) return;
+    if (unsavedRecording) {
+      recordingStatus.textContent =
+        "未保存の動画があります。「撮影したモデル動画」の復旧操作を先に行ってください。";
+      return;
+    }
 
     // inactive になっても、最後のデータ受け取りと保存が終わるまで占有する
     if (mediaRecorder) {
@@ -3096,15 +3175,16 @@ body.ulvt-pseudo-active:has(
           console.error("モデル動画の保存エラー:", error);
           if (blob) {
             unsavedRecording = blob;
-            exportUnsavedRecordingButton.hidden = false;
+            unsavedRecordingStatus.textContent =
+              "未保存の動画を保持しています。画面を閉じる前に、保存の再試行、書き出し、または破棄を選んでください。";
           }
           recordingStatus.textContent = blob
-            ? "動画の保存に失敗しました。「保存できなかった動画を書き出す」から保存できます。"
+            ? "動画の保存に失敗しました。「撮影したモデル動画」の復旧操作を行ってください。"
             : "動画データの作成に失敗しました。";
         } finally {
           mediaRecorder = null;
           recordingSaving = false;
-          startRecButton.disabled = false;
+          startRecButton.disabled = Boolean(unsavedRecording);
           updateULVTCaptureButtons();
           ulvt29UpdateDisplay();
         }
@@ -4084,6 +4164,7 @@ therapistModeButton.disabled = trainingRunning;
 
   // 療法士用画面へ切り替え
   function showTherapistMode() {
+    if (!patientScreen.hidden) exitULVTPseudoFullscreen();
 therapistModeButton.classList.add("active-mode");
 patientModeButton.classList.remove("active-mode");
 
@@ -4104,6 +4185,11 @@ patientModeButton.classList.remove("active-mode");
 
   // 自主練習モードへ切り替え
   function showPatientMode() {
+    if (mediaRecorder || recordingSaving) {
+      modeStatus.textContent = "撮影と動画の保存を終えてから自主練習へ切り替えてください。";
+      return;
+    }
+    exitULVTPseudoFullscreen();
 patientModeButton.classList.add("active-mode");
 therapistModeButton.classList.remove("active-mode");
 
@@ -6352,8 +6438,8 @@ document.getElementById(
 
 
     // 撮影ボタンの文字と色
-    ulvtRecordingToggle.textContent =
-      recordingSaving ? "動画保存中" : (recordingActive ? "撮影停止" : "撮影開始");
+    ulvtRecordingToggle.textContent = recordingSaving ? "動画保存中" :
+      (recordingActive ? "撮影停止" : (unsavedRecording ? "未保存動画あり" : "撮影開始"));
 
     ulvtRecordingToggle.classList.toggle(
       "ulvt-toggle-stop",
@@ -6369,9 +6455,10 @@ document.getElementById(
       restoreInProgress || recordingSaving || (recordingActive
         ? ulvtOldRecordingStop.disabled
         : (
-            !cameraActive ||
+            !cameraActive || Boolean(unsavedRecording) ||
             ulvtOldRecordingStart.disabled
           ));
+    updateUnsavedRecordingRecovery();
   }
 
 
