@@ -1,0 +1,67 @@
+# Local research materials and exports (repository root)
+/patient-data/
+/research-data/
+/recordings/
+/exports/
+/backups/
+/private-reports/
+
+# Recordings and audio
+*.webm
+*.mp4
+*.mov
+*.m4v
+*.ogv
+*.avi
+*.mkv
+*.wav
+*.mp3
+*.m4a
+*.aac
+*.ogg
+*.flac
+
+# Tabular exports and ULVT backup history
+*.csv
+*.tsv
+*.xls
+*.xlsx
+*.xlsm
+*.ods
+training-history.json
+
+# Backups, archives, temporary files and logs
+*.bak
+*.backup
+*~
+*.zip
+*.7z
+*.rar
+*.tar
+*.tar.gz
+*.tgz
+*.tmp
+*.swp
+*.log
+
+# Local environment and credential files
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.local.env
+credentials.json
+service-account.json
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+
+# Local editor overrides and OS metadata
+/.vscode/*.local.json
+/.vscode/settings.json
+.DS_Store
+Thumbs.db
+Desktop.ini
