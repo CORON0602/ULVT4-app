@@ -1,6 +1,6 @@
 // 同じ配信元にある別アプリのキャッシュと区別する
 const CACHE_PREFIX = "ulvt-cache:" + self.registration.scope + ":";
-const RELEASE = "v33";
+const RELEASE = "v41";
 const CACHE_NAME = CACHE_PREFIX + RELEASE;
 const SCOPE = self.registration.scope;
 const INDEX_URL = new URL("./index.html", SCOPE).href;
@@ -44,16 +44,16 @@ self.addEventListener("message", (event) => {
 
   if (type === "ULVT_GET_VERSION") {
     port.postMessage({ release: RELEASE });
-  } else if (type === "ULVT_APPROVE_UPDATE") {
+  } else if (type === "ULVT_APPROVE_UPDATE" || type === "ULVT_RESET_CHECK") {
     event.waitUntil((async () => {
       try {
         const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
         if (!windows.some((window) => window.id === client.id) ||
             windows.some((window) => window.id !== client.id && window.url.startsWith(SCOPE))) {
-          port.postMessage({ error: "別のULVT画面を閉じてから更新してください。" });
+          port.postMessage({ error: "別のULVT画面を閉じてから操作してください。" });
           return;
         }
-        await self.skipWaiting();
+        if (type === "ULVT_APPROVE_UPDATE") await self.skipWaiting();
         port.postMessage({ release: RELEASE });
       } catch {
         port.postMessage({ error: "Service Workerの切り替えを開始できませんでした。" });
