@@ -2095,7 +2095,7 @@ body.ulvt-pseudo-active:has(
 }
 </style>
 <link rel="manifest" href="./manifest.json">
-<meta name="ulvt-release" content="v33">
+<meta name="ulvt-release" content="v41">
 <meta name="theme-color" content="#147d70">
 </head>
 
@@ -2163,7 +2163,7 @@ body.ulvt-pseudo-active:has(
       <summary>アプリ情報・更新状態</summary>
       <dl>
         <dt>画面バージョン</dt>
-        <dd>44-1</dd>
+        <dd>45-8（研究用 Ver.1.0.1）</dd>
         <dt>制御中のService Worker／キャッシュのバージョン</dt>
         <dd id="ulvtAppWorkerVersion">取得不可</dd>
         <dt>接続状態（ブラウザの判定）</dt>
@@ -2173,9 +2173,38 @@ body.ulvt-pseudo-active:has(
         <dt>更新状態</dt>
         <dd id="ulvtAppUpdateState" role="status">確認中</dd>
       </dl>
+      <button type="button" id="ulvtVerifyWorker">制御状態を再確認</button>
       <button type="button" id="ulvtAppCheckUpdate" disabled>配信先の更新を確認</button>
       <button type="button" id="ulvtAppApplyUpdate" hidden>更新して再起動</button>
       <p class="note">更新前に作業を保存し、同じ端末の別のULVT画面を閉じてください。v26からの初回移行では、作業終了後にすべての旧画面を閉じると新版が有効になる場合があります。</p>
+      <details id="researchTools">
+        <summary>研究管理（療法士用）</summary>
+        <p>ULVT4専用の保存先を使用しています。旧版の動画・履歴・PINは自動移行されません。消去はこの保存先の全員分が対象です。必要な記録を保全し、カメラを停止してください。書き出したCSV・ZIPは別途管理してください。</p>
+        <p>一括消去専用の管理者PINです。初回は管理者が設定してください。閲覧や個別削除は制限されません。</p>
+        <button type="button" id="pinSetup">管理者PINの設定・変更</button>
+        <p id="pinState" style="font-weight:bold" aria-live="polite"></p>
+        <p id="pinNotice" role="alert" style="color:#832910;font-weight:bold;white-space:normal"></p>
+        <dialog id="pinBox" aria-labelledby="pinTitle" style="max-width:85%;border-radius:12px;padding:18px;color:#143c38">
+          <h3 id="pinTitle"></h3>
+          <p>半角数字6～12桁。端末のパスコードとは別にしてください。</p>
+          <label id="oldLabel">現在の管理者PIN<input type="password" id="pinOld" inputmode="numeric" autocomplete="off" maxlength="12"></label>
+          <div id="pinNewArea">
+            <label>新しいPIN<input type="password" id="pinNew" inputmode="numeric" autocomplete="new-password" maxlength="12"></label><br>
+            <label>もう一度入力<input type="password" id="pinAgain" inputmode="numeric" autocomplete="new-password" maxlength="12"></label>
+          </div>
+          <button type="button" id="pinCancel">中止</button>
+          <button type="button" id="pinOK">確認</button>
+        </dialog>
+        <select id="eraseScope" aria-label="消去対象">
+          <option value="">消去対象を選択</option>
+          <option value="history">練習履歴のみ</option>
+          <option value="video">モデル動画のみ</option>
+          <option value="both">動画と履歴を消去して初期画面へ</option>
+        </select>
+        <button type="button" id="eraseReview">対象件数を確認</button>
+        <p id="eraseResult" role="status"></p>
+        <dialog id="eraseBusy" style="max-width:80%;border-radius:12px">確認・処理中です。画面を閉じないでください。</dialog>
+      </details>
     </details>
 
     <h3>運動メニュー</h3>
@@ -2336,12 +2365,12 @@ body.ulvt-pseudo-active:has(
     
 <input
   type="checkbox"
-  id="ulvt32PreviewCorrection">
+  id="ulvt32PreviewCorrection" checked>
     撮影画面の左右を補正する
   </label>
 
   <p class="ulvt32-note">
-    文字が鏡文字に見える場合だけONにしてください。
+    初期設定はONです。左右が逆に見える場合はチェックを外してください。
     この補正はプレビュー表示専用です。
   </p>
 
@@ -2598,7 +2627,7 @@ body.ulvt-pseudo-active:has(
 
 <div class="buttons">
   <button id="flipButton" class="start">
-    左右反転 OFF
+    左右反転 ON
   </button>
 </div>
 
@@ -3168,6 +3197,7 @@ body.ulvt-pseudo-active:has(
           recordedVideo.load();
 
           const savedId = await saveModelVideo(blob);
+          void displaySavedModelVideos();
           recordingStatus.textContent = recordingFailed
             ? "撮影中にエラーが発生しました。取得できた動画を保存しました（ID: " + savedId + "）。"
             : "録画完了・モデル動画を保存しました（ID: " + savedId + "）";
@@ -3489,7 +3519,7 @@ updateModelTransform();
   let modelY = 0;
   let modelScale = 1;
 
-  let isMirrored = false;
+  let isMirrored = true;
 
   function setModelMirrored(mirrored) {
     isMirrored = mirrored;
@@ -3502,9 +3532,10 @@ updateModelTransform();
     setModelMirrored(!isMirrored);
   }
 
+  setModelMirrored(true);
   flipButton.addEventListener("click", toggleFlip);
   // 新規撮影と保存済み動画の読み込みで同じ初期状態に戻す
-  recordedVideo.addEventListener("loadstart", () => setModelMirrored(false));
+  recordedVideo.addEventListener("loadstart", () => setModelMirrored(true));
 
   // 位置・大きさを反映し、左右反転はモデル動画共通のCSS設定から取得
   function updateModelTransform() {
@@ -3648,18 +3679,23 @@ updateModelTransform();
   let lastSaved = false;
   let trainingSavePending = false;
 
-  const STORAGE_KEY = "ulvt-training-history-v1";
+  const STORAGE_KEY = "ulvt4-training-history-v1";
   // 履歴・モデル動画・復元が同じ公開元内で使う書き込みロック
-  const HISTORY_WRITE_LOCK = "ULVT:" + STORAGE_KEY + ":write";
+  const HISTORY_WRITE_LOCK = "ULVT4:" + STORAGE_KEY + ":write";
 
   function hasDataWriteLock() {
     return typeof navigator.locks?.request === "function";
   }
 
   // 時間を「分:秒」に変換
-  function formatTime(milliseconds) {
-    const totalSeconds =
-      Math.floor(milliseconds / 1000);
+  function resultSeconds(milliseconds) {
+    return Math.round(Math.round(milliseconds) / 1000);
+  }
+
+  function formatTime(milliseconds, running = false) {
+    const totalSeconds = running
+      ? Math.floor(milliseconds / 1000)
+      : resultSeconds(milliseconds);
 
     const minutes =
       Math.floor(totalSeconds / 60);
@@ -3689,7 +3725,7 @@ updateModelTransform();
   // 練習時間の表示を更新
   function updateTimer() {
     timerDisplay.textContent =
-      formatTime(getElapsedTime());
+      formatTime(getElapsedTime(), trainingRunning);
   }
 
   // 回数表示を更新
@@ -3922,7 +3958,7 @@ updateModelTransform();
         new Date(record.startedAt).toLocaleString("ja-JP"),
         new Date(record.endedAt).toLocaleString("ja-JP"),
         record.exercise,
-        Math.round(record.durationMs / 1000),
+        resultSeconds(record.durationMs),
         record.count
       ]);
     });
@@ -4619,6 +4655,9 @@ cancelUnlock.addEventListener(
     let failure = "";
     let checked = false;
     let controllerRelease = null;
+    let verifiedWorker = null;
+    const retryButton = document.getElementById("ulvtVerifyWorker");
+    let probeId = 0, probing = false, probeStatus = "確認中";
     let switching = null;
     let reloading = false;
 
@@ -4642,7 +4681,8 @@ cancelUnlock.addEventListener(
       apply.disabled = checking || Boolean(switching) || reloading;
       workerVersion.textContent = controllerRelease
         ? controllerRelease + (controllerRelease === pageRelease ? "" : "（表示中の画面と版が異なります）")
-        : "取得不可";
+        : (workers ? probeStatus : "利用不可");
+      retryButton.disabled = !workers || probing || Boolean(switching) || reloading;
       if (!workers) {
         workerState.textContent = "この環境ではService Workerを利用できません。";
         updateState.textContent = "更新状態を取得できません。";
@@ -4700,20 +4740,238 @@ cancelUnlock.addEventListener(
     }
 
     async function readControllerVersion() {
-      const controller = workers.controller;
-      controllerRelease = null;
-      render();
-      if (!controller) return;
+      const id = ++probeId;
+      controllerRelease = verifiedWorker = null;
+      probing = true;
       try {
-        const release = await askWorker(controller, "ULVT_GET_VERSION");
-        if (workers.controller === controller) controllerRelease = release;
-      } catch {
-        // v26など、バージョン照会に応答しないWorkerは取得不可とする
+        for (let i = 0; i < 3; i++) {
+          if (i) await new Promise(done => setTimeout(done, i * 800));
+          if (id !== probeId) return;
+          probeStatus = "制御状態を確認中（" + (i+1) + "/3）";
+          render();
+          const controller = workers.controller;
+          if (!controller) {
+            probeStatus = "未制御です。登録・制御状態と更新状態を確認してください。";
+            continue;
+          }
+          try {
+            const release = await askWorker(controller,"ULVT_GET_VERSION");
+            if (id !== probeId || workers.controller !== controller) return;
+            controllerRelease = release;
+            verifiedWorker = controller;
+            return;
+          } catch (error) {
+            if (id !== probeId) return;
+            probeStatus = error.message + " 「制御状態を再確認」を押してください。";
+          }
+        }
+      } finally {
+        if (id === probeId) { probing = false; render(); }
       }
-      render();
     }
 
-    function updateBlocker() {
+    const review = document.getElementById("eraseReview");
+    const result = document.getElementById("eraseResult");
+    const busy = document.getElementById("eraseBusy");
+    busy.oncancel = e => e.preventDefault();
+    function requireIdle(setup=false) {
+      if (document.hidden || therapistScreen.hidden) throw Error("療法士用画面に戻ってください。");
+      if (checking || switching || reloading) throw Error("更新の確認・切替が終わってから再試行してください。");
+      if (!hasDataWriteLock() || !window.crypto?.subtle) throw Error("この環境では安全な保存ができません。検証URLとブラウザーをご確認ください。");
+      if (registration?.waiting || registration?.installing) throw Error("更新待機中または準備中です。アプリ情報を確認してください。");
+      if (!registration || controllerRelease !== pageRelease || !workers.controller || verifiedWorker !== workers.controller)
+        throw Error("「制御状態を再確認」を押し、登録済み・制御中・v41の表示をご確認ください。");
+      if (cameraStream) throw Error("カメラを停止してください。");
+      const reason=updateBlocker(setup);
+      if (reason) throw Error(reason);
+    }
+    async function singleScreen(setup=false) {
+      requireIdle(setup);
+      const channel = new MessageChannel();
+      try {
+        await new Promise((resolve,reject) => {
+          const timer = setTimeout(() => reject(Error("画面数を確認できません。")),4000);
+          channel.port1.onmessage = ({data}) => {
+            clearTimeout(timer);
+            data.release === pageRelease ? resolve() : reject(Error(data.error || "版を確認してください。"));
+          };
+          workers.controller.postMessage({type:"ULVT_RESET_CHECK"},[channel.port2]);
+        });
+      } finally { channel.port1.close(); }
+      requireIdle(setup);
+    }
+    async function snapshot() {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      const list = raw === null ? [] : JSON.parse(raw);
+      if (!Array.isArray(list)) throw Error("履歴形式を確認してください。");
+      const videos = await getSavedModelVideos(false);
+      return {raw, count:list.length, ids:videos.map(v=>v.id)};
+    }
+    async function eraseVideos(ids) {
+      const db = await openModelDB(false);
+      if (!db) throw Error("動画の保存先が変わりました。");
+      try {
+        requireIdle();
+        await new Promise((resolve,reject) => {
+          const tx = db.transaction(MODEL_STORE_NAME,"readwrite");
+          tx.oncomplete = resolve;
+          tx.onabort = () => reject(Error("動画の変更または書き込みエラーです。"));
+          const store = tx.objectStore(MODEL_STORE_NAME);
+          const keys = store.getAllKeys();
+          keys.onsuccess = () => {
+            if (JSON.stringify(keys.result)!==JSON.stringify(ids)) tx.abort();
+            else store.clear();
+          };
+        });
+      } finally { db.close(); }
+    }
+    const pinKey = "ulvt4-erase-pin-v1";
+    const pinEl = id => document.getElementById(id);
+    const pinBox = pinEl("pinBox");
+    const pinSetup = pinEl("pinSetup");
+    const fields = ["pinOld","pinNew","pinAgain"].map(pinEl);
+    const emptyPins = () => fields.forEach(f => f.value = "");
+    const hex = a => Array.from(a,b=>b.toString(16).padStart(2,"0")).join("");
+    async function derivePin(value,salt) {
+      const bytes = new TextEncoder();
+      const key = await crypto.subtle.importKey("raw",bytes.encode(value),"PBKDF2",false,["deriveBits"]);
+      const bits = await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",
+        salt:bytes.encode(salt),iterations:600000},key,256);
+      return hex(new Uint8Array(bits));
+    }
+    function pinRecord() {
+      const raw = localStorage.getItem(pinKey);
+      if (raw === null) return null;
+      const r = JSON.parse(raw);
+      if (!r || !/^[a-f0-9]{32}$/.test(r.salt) || !/^[a-f0-9]{64}$/.test(r.hash) ||
+          !Number.isSafeInteger(r.tries) || r.tries<0 || r.tries>4 ||
+          !Number.isSafeInteger(r.until) || r.until<0) throw Error("PIN設定を確認できません。管理者に連絡してください。");
+      if (r.until>Date.now()) throw Error("入力制限中です。残り"+Math.ceil((r.until-Date.now())/1000)+"秒。");
+      return r;
+    }
+    async function askPin(setup) {
+      if (!setup) requireIdle();
+      const existing = pinRecord();
+      if (!existing && !setup) throw Error("管理者PINが未設定です。");
+      const initial = localStorage.getItem(pinKey);
+      emptyPins();
+      pinEl("oldLabel").style.display = existing?"block":"none";
+      pinEl("pinNewArea").style.display = setup?"block":"none";
+      pinEl("pinTitle").textContent = setup?(existing?"管理者PINの変更":"管理者PINの初期設定"):"一括消去の管理者確認";
+      pinEl("pinOK").textContent = setup?"設定を保存":"対象件数へ進む";
+      pinBox.returnValue = "";
+      pinEl("pinCancel").onclick = () => pinBox.close("cancel");
+      pinEl("pinOK").onclick = () => pinBox.close("ok");
+      const hide = () => { if (document.hidden && pinBox.open) pinBox.close("cancel"); };
+      document.addEventListener("visibilitychange",hide);
+      try {
+        pinBox.showModal();
+        fields[existing?0:1].focus();
+        await new Promise(resolve=>pinBox.addEventListener("close",resolve,{once:true}));
+        if (pinBox.returnValue!=="ok") return null;
+        return {initial,values:fields.map(f=>f.value)};
+      } finally { emptyPins(); document.removeEventListener("visibilitychange",hide); }
+    }
+    async function verifyPin(input,setup) {
+      const check = () => {
+        requireIdle(setup);
+        if (localStorage.getItem(pinKey)!==input.initial) throw Error("PIN設定が変わりました。再確認してください。");
+      };
+      check();
+      const r = pinRecord();
+      const [old,next,again] = input.values;
+      input.values.fill("");
+      if (!setup && !r) throw Error("管理者PINが未設定です。");
+      if (r && (await derivePin(old,r.salt))!==r.hash) {
+        check();
+        if (++r.tries>=5) { r.tries=0; r.until=Date.now()+300000; }
+        localStorage.setItem(pinKey,JSON.stringify(r));
+        throw Error(r.until>Date.now()?"5回失敗したため5分間入力できません。":"管理者PINが違います。");
+      }
+      let saved=r;
+      if (setup) {
+        if (!/^[0-9]{6,12}$/.test(next) || next!==again) throw Error("新しいPINは半角数字6～12桁で同じ値を2回入力してください。");
+        const salt=hex(crypto.getRandomValues(new Uint8Array(16)));
+        saved={salt,hash:await derivePin(next,salt)};
+      }
+      check();
+      saved.tries=0; saved.until=0;
+      localStorage.setItem(pinKey,JSON.stringify(saved));
+    }
+    const notice=pinEl("pinNotice");
+    function showPinState(){
+      let state="確認できません";
+      try { state=pinRecord()?"設定済み":"未設定"; } catch(e) {state=e.message;}
+      pinEl("pinState").textContent="一括消去用PIN　"+state;
+    }
+    pinEl("researchTools").addEventListener("toggle",showPinState);
+    showPinState();
+    pinSetup.onclick = async () => {
+      notice.textContent="";
+      try {
+        result.textContent="";
+        const input=await askPin(true);
+        if (!input) {notice.textContent="設定を中止しました。";return;}
+        requireIdle(true);
+        busy.showModal();
+        await navigator.locks.request(HISTORY_WRITE_LOCK,{ifAvailable:true},async lock=>{
+          if (!lock) throw Error("保存完了後に再試行してください。");
+          await singleScreen(true);
+          await verifyPin(input,true);
+          if (!pinRecord()) throw Error("保存状態を確認できません。");
+          notice.textContent="管理者PINを保存しました。";
+        });
+      } catch(e) { notice.textContent="設定できません。"+e.message; }
+      finally {
+        if (busy.open) busy.close();
+        showPinState();
+        notice.scrollIntoView({block:"nearest"});
+      }
+    };
+    review.onclick = async () => {
+      notice.textContent="";
+      const scope = document.getElementById("eraseScope").value;
+      if (!["both","video","history"].includes(scope) || busy.open) return;
+      const video = scope !== "history", history = scope !== "video";
+      let started = false;
+      try {
+        result.textContent = "";
+        const input = await askPin(false);
+        if (!input) return;
+        busy.showModal();
+        await navigator.locks.request(HISTORY_WRITE_LOCK,{ifAvailable:true},async lock => {
+          if (!lock) throw Error("保存処理が終了してから再試行してください。");
+          await singleScreen();
+          await verifyPin(input,false);
+          const before = await snapshot();
+          const msg = "動画 "+before.ids.length+"件（"+(video?"全削除":"保持")+"）／履歴 "+before.count+"件（"+(history?"全削除":"保持")+"）";
+          if (!confirm(msg+"。ULVT4専用の保存先の全員分が対象です。必要な記録を保全しましたか？") ||
+              prompt(msg+"。元に戻せません。実行するには「削除」と入力してください。") !== "削除") {
+            result.textContent = "中止しました。"; return;
+          }
+          await singleScreen();
+          if (JSON.stringify(before)!==JSON.stringify(await snapshot())) throw Error("件数または内容が変わりました。");
+          requireIdle();
+          started = true;
+          if (video && before.ids.length) await eraseVideos(before.ids);
+          if (history) {
+            if (localStorage.getItem(STORAGE_KEY)!==before.raw) throw Error("履歴が変更されました。");
+            localStorage.removeItem(STORAGE_KEY);
+          }
+          const after = await snapshot();
+          if ((history ? after.raw!==null : after.raw!==before.raw) ||
+              (video ? after.ids.length : JSON.stringify(after.ids)!==JSON.stringify(before.ids))) throw Error("残存または変更があります。");
+          alert("処理後　動画 "+after.ids.length+"件／履歴 "+after.count+"件。再起動後も確認してください。");
+          const url = new URL(location.href);
+          url.searchParams.set("ulvt-release",pageRelease);
+          location.replace(url.href);
+        });
+      } catch(e) {
+        result.textContent = (started?"一部消去の可能性あり。次の評価を中止し、再起動後に残存を確認。":"消去できません。")+e.message;
+      } finally { busy.close(); }
+    };
+
+    function updateBlocker(forPin=false) {
       if (mediaRecorder || recordingSaving) return "撮影または動画の保存が終わるまで更新できません。";
       if (unsavedRecording) return "未保存の録画があります。書き出しを確認するまで再起動できません。";
       if (trainingRunning || trainingSavePending || (trainingStartedAt && !lastSaved)) {
@@ -4721,7 +4979,7 @@ cancelUnlock.addEventListener(
       }
       if (pendingModelWrites) return "動画の取り込み・編集・保存処理が終わるまで更新できません。";
       if (restoreInProgress) return "ZIPの復元が終わるまで更新できません。";
-      return backupUpdateBlocker();
+      return backupUpdateBlocker(forPin);
     }
 
     function endSwitch(message) {
@@ -4791,6 +5049,17 @@ cancelUnlock.addEventListener(
     window.addEventListener("online", render);
     window.addEventListener("offline", render);
     if (workers) {
+      retryButton.onclick = async () => {
+        if (probing || switching || reloading) return;
+        if (!registration) {
+          try { observeRegistration(await workers.getRegistration()); }
+          catch (e) { failure = "登録確認に失敗しました。"+e.message; }
+        }
+        readControllerVersion();
+      };
+      window.addEventListener("pageshow", e => {
+        if (e.persisted && !probing) readControllerVersion();
+      });
       workers.addEventListener("controllerchange", () => {
         observeWorker(workers.controller);
         readControllerVersion();
@@ -4838,6 +5107,12 @@ cancelUnlock.addEventListener(
           if (switching === target) endSwitch("切り替えできませんでした。 " + error.message);
         }
       });
+      if (workers.controller) {
+        readControllerVersion();
+        workers.getRegistration().then(r => {
+          if (r && !registration && registering) { observeRegistration(r); render(); }
+        }).catch(()=>{});
+      }
       window.addEventListener("load", async () => {
         try {
           observeRegistration(await workers.register("./sw.js"));
@@ -4846,7 +5121,7 @@ cancelUnlock.addEventListener(
           console.error("登録エラー:", error);
         } finally {
           registering = false;
-          readControllerVersion();
+          if (!probing && !controllerRelease) readControllerVersion();
           render();
         }
       });
@@ -4858,7 +5133,7 @@ cancelUnlock.addEventListener(
 <script>
   // 第13回：モデル動画の保存機能
 
-  const MODEL_DB_NAME = "ULVTModelVideos";
+  const MODEL_DB_NAME = "ULVT4ModelVideos";
   const MODEL_STORE_NAME = "videos";
 
   function openModelDB(createIfMissing = true) {
@@ -6777,9 +7052,9 @@ document.getElementById(
   
 /* 撮影プレビューの初期補正 */
 
-// 前面・背面ともに補正OFFから始める
+// 前面・背面ともに補正ONから始める
 function ulvt32SetDefaultCorrection() {
-  ulvt32PreviewCorrection.checked = false;
+  ulvt32PreviewCorrection.checked = true;
   ulvt32UpdatePreview();
 }
 
@@ -7108,9 +7383,9 @@ ulvt32SetDefaultCorrection();
   const maxZipBytes = 68 * 1024 * 1024;
   const previewLimit = 50;
   let inspecting = false;
-  backupUpdateBlocker = () => {
+  backupUpdateBlocker = (forPin=false) => {
     if (busy || inspecting) return "ZIPの作成・検査が終わるまで更新できません。";
-    if (downloadUrl) return "作成したZIPが画面に残っています。ファイルの保存を確認してからアプリを開き直してください。";
+    if (downloadUrl && !forPin) return "作成したZIPが画面に残っています。ファイルの保存を確認してからアプリを開き直してください。";
     return "";
   };
   let plannedRestore = null;
@@ -7348,7 +7623,7 @@ ulvt32SetDefaultCorrection();
     const history = addPreviewText(preview, "ul", "");
     for (const row of historyPreview) {
       addPreviewText(history, "li", new Date(row.startedAt).toLocaleString("ja-JP") + "｜" +
-        row.exercise + "｜" + (row.durationMs / 1000) + "秒｜" + row.count + "回");
+        row.exercise + "｜" + resultSeconds(row.durationMs) + "秒｜" + row.count + "回");
     }
     if (manifest.trainingHistoryCount > previewLimit) {
       addPreviewText(preview, "p", "訓練履歴は先頭50件を表示しています。");
